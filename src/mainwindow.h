@@ -31,7 +31,7 @@ private:
 
     void connectUploadFile();
     void connectSaveImage();
-    void connectExtraCredit();
+    // void connectExtraCredit();
 
     //rain:
     void connectRain();
@@ -55,10 +55,10 @@ private:
     QDoubleSpinBox *farBox;
 
     // Extra Credit:
-    QCheckBox *ec1;
-    QCheckBox *ec2;
-    QCheckBox *ec3;
-    QCheckBox *ec4;
+    // QCheckBox *ec1;
+    // QCheckBox *ec2;
+    // QCheckBox *ec3;
+    // QCheckBox *ec4;
 
     //rain:
     QCheckBox *rainCheckBox;
@@ -80,10 +80,10 @@ private slots:
     void onValChangeFarBox(double newValue);
 
     // Extra Credit:
-    void onExtraCredit1();
-    void onExtraCredit2();
-    void onExtraCredit3();
-    void onExtraCredit4();
+    // void onExtraCredit1();
+    // void onExtraCredit2();
+    // void onExtraCredit3();
+    // void onExtraCredit4();
 
     //rain:
     void onRainToggled(bool checked);
