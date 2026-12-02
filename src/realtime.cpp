@@ -1,0 +1,960 @@
+#include "realtime.h"
+
+#include <QCoreApplication>
+#include <QMouseEvent>
+#include <QKeyEvent>
+#include <iostream>
+#include "settings.h"
+
+#include "utils/scenedata.h"
+#include "utils/sceneparser.h"
+#include "camera.h"
+#include "utils/shaderloader.h"
+#include "numbers"
+#include "random"
+
+//l-system CODE:
+#include "shapes/cone.h"
+#include "shapes/cube.h"
+#include "shapes/sphere.h"
+#include "shapes/cylinder.h"
+#include <glm/gtc/matrix_transform.hpp>
+
+// ================== Rendering the Scene!
+
+Realtime::Realtime(QWidget *parent)
+    : QOpenGLWidget(parent)
+{
+    m_prev_mouse_pos = glm::vec2(size().width()/2, size().height()/2);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
+
+    m_keyMap[Qt::Key_W]       = false;
+    m_keyMap[Qt::Key_A]       = false;
+    m_keyMap[Qt::Key_S]       = false;
+    m_keyMap[Qt::Key_D]       = false;
+    m_keyMap[Qt::Key_Control] = false;
+    m_keyMap[Qt::Key_Space]   = false;
+
+    // If you must use this function, do not edit anything above this
+}
+
+void Realtime::finish() {
+    killTimer(m_timer);
+    this->makeCurrent();
+
+    // Students: anything requiring OpenGL calls when the program exits should be done here
+    glDeleteProgram(m_programID);
+    glDeleteBuffers(1, &m_vbo);
+    glDeleteVertexArrays(1, &m_vao);
+
+    this->doneCurrent();
+}
+
+/**
+ * @brief This function frees memory used by the rain shader program
+ */
+void Realtime::finishRain() {
+    glDeleteProgram(m_rainProgramID);
+    glDeleteBuffers(1, &m_rainQuadVbo);
+    glDeleteBuffers(1, &m_rainSeedVbo);
+    glDeleteVertexArrays(1, &m_rainVao);
+    glDeleteTextures(1, &m_rainTexture);
+}
+
+void Realtime::initializeGL() {
+    m_devicePixelRatio = this->devicePixelRatio();
+
+    m_timer = startTimer(1000/60);
+    m_elapsedTimer.start();
+
+    // Initializing GL.
+    // GLEW (GL Extension Wrangler) provides access to OpenGL functions.
+    glewExperimental = GL_TRUE;
+    GLenum err = glewInit();
+    if (err != GLEW_OK) {
+        std::cerr << "Error while initializing GL: " << glewGetErrorString(err) << std::endl;
+    }
+    std::cout << "Initialized GL: Version " << glewGetString(GLEW_VERSION) << std::endl;
+
+    // Allows OpenGL to draw objects appropriately on top of one another
+    glEnable(GL_DEPTH_TEST);
+    // Tells OpenGL to only draw the front face
+    glEnable(GL_CULL_FACE);
+    // Tells OpenGL how big the screen is
+    glViewport(0, 0, size().width() * m_devicePixelRatio, size().height() * m_devicePixelRatio);
+
+    // Students: anything requiring OpenGL calls when the program starts should be done here
+
+    //compile and link our vertex and fragment shaders
+    m_programID = ShaderLoader::createShaderProgram(":/resources/shaders/default.vert", ":/resources/shaders/default.frag");
+
+    glUseProgram(m_programID);
+
+    //generate vbo
+    glGenBuffers(1, &m_vbo);
+
+    //bind the vbo
+    glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+
+    //generate vao
+    glGenVertexArrays(1, &m_vao);
+
+    //bind the vao
+    glBindVertexArray(m_vao);
+
+    //add position attribute
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6*sizeof(GLfloat), reinterpret_cast<void*>(0));
+
+    //add normal attribute
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6*sizeof(GLfloat), reinterpret_cast<void*>(3*sizeof(GLfloat)));
+
+    //enable attributes
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+
+    //unbind the vao and vbo
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+
+    //call initialize rain function
+    initializeRain();
+}
+
+//rain code:
+/**
+ * @brief This function sets up all the data piping for the rain feature. It sets
+ * up a VBO with 8 elements representing the four corners of a unit quad and a
+ * VAO with one attribute of length 2 (one per corner). It also sets up a VBO/VAO for
+ * the random seed that each raindrop gets where the divisor of this seed attribute is
+ * 1 so one random seed is used for all 4 vertices of each raindrop. It also sets up
+ * the raindrop texture that is used.
+ */
+void Realtime::initializeRain() {
+    m_rainProgramID = ShaderLoader::createShaderProgram(":/resources/shaders/rain.vert", ":/resources/shaders/rain.frag");
+
+    //corners of the unit quad
+    float corners[] = {-0.5f,-0.5f,
+                       0.5f,-0.5f,
+                       -0.5f,0.5f,
+                       0.5f,0.5f};
+
+    auto randNumGenerator = std::mt19937(42);
+
+    auto uniformRandVar = std::uniform_real_distribution<float>(0.0f, 1.0f);
+
+    //4 random nums per drop (representing position and variation)
+    std::vector<float> seeds = std::vector<float>(m_maxDrops * 4);
+
+    for (float &seed : seeds) {
+        //generate a random seed [0,1]
+        seed = uniformRandVar(randNumGenerator);
+    }
+
+    //create and bind the rain vao
+    glGenVertexArrays(1, &m_rainVao);
+    glBindVertexArray(m_rainVao);
+
+    //create and bind the rain quad vbo (one VBO with only four elements)
+    glGenBuffers(1, &m_rainQuadVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m_rainQuadVbo);
+
+    //add the corner data to the quad vbo (just 4 elements)
+    glBufferData(GL_ARRAY_BUFFER, sizeof(corners), corners, GL_STATIC_DRAW);
+
+    //add one attribute to the rain vao
+    glEnableVertexAttribArray(0);
+    //this attribute represents one corner of the unit quad (2 elements) because each vertex will be one corner of the quad
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), nullptr);
+
+    //create and bind the rain seed vbo
+    glGenBuffers(1, &m_rainSeedVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m_rainSeedVbo);
+
+    //add all the random seeds to the seed vbo
+    glBufferData(GL_ARRAY_BUFFER, seeds.size() * sizeof(float), seeds.data(), GL_STATIC_DRAW);
+
+    //add a second attribute to the rain vao
+    glEnableVertexAttribArray(1);
+    //this attribute represents the seed of one corner of a quad of rain
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), nullptr);
+    //once per instance (instead of once per vertex) so that every corner of one quad has the same seed
+    glVertexAttribDivisor(1, 1);
+
+    //unbind the rain vao and vbos
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+
+    //loading raindrop texture image
+    QImage img;
+    if (!img.load(":/resources/images/raindrop.png")) {
+        std::cerr << "Failed to load raindrop.png" << std::endl;
+    }
+    img = img.convertToFormat(QImage::Format_RGBA8888).mirrored();
+
+    //generate and bind the raindrop texture
+    glGenTextures(1, &m_rainTexture);
+    glBindTexture(GL_TEXTURE_2D, m_rainTexture);
+
+    //add the texture image as the texture and define filtering
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width(), img.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, img.bits());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    //unbind texture
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+/**
+ * @brief Helper function that sends all the scene's vertex data, the lights with their coefficients, global
+ * lighting coefficients, and the view/projection matrix to the GPU
+ */
+void Realtime::initializeScene() {
+    std::cout << "initializing scene" << std::endl;
+
+    //call parsing logic to get renderData
+    std::string scenePath = settings.sceneFilePath;
+    bool success = SceneParser::parse(scenePath, m_metaData);
+
+    if (!success) {
+        std::cout << "Error loading scene" << std::endl;
+        return;
+    }
+
+    //l-system CODE:
+    addTrees();
+
+    //call helper function to get the vertex data
+    std::vector<GLfloat> vertexData = updateVertexData();
+
+    //copy the vertex data into the vbo
+    glBufferData(GL_ARRAY_BUFFER, vertexData.size() * sizeof(GLfloat), vertexData.data(), GL_STATIC_DRAW);
+
+    //loop through all lights and send them to the GPU
+    int lightCount = 0;
+    for (int i = 0; i < m_metaData.lights.size(); ++i) {
+        lightCount = lightCount + 1;
+
+        std::string uniformName = "lights[" + std::to_string(i) + "]";
+        SceneLightData currentLight = m_metaData.lights[i];
+
+        GLint typeID = glGetUniformLocation(m_programID, (uniformName + ".type").c_str());
+        glUniform1i(typeID, static_cast<GLuint>(currentLight.type));
+
+        GLint colorID = glGetUniformLocation(m_programID, (uniformName + ".color").c_str());
+        glUniform3f(colorID, currentLight.color[0], currentLight.color[1], currentLight.color[2]);
+
+        GLint functionID = glGetUniformLocation(m_programID, (uniformName + ".function").c_str());
+        glUniform3f(functionID, currentLight.function[0], currentLight.function[1], currentLight.function[2]);
+
+        GLint posID = glGetUniformLocation(m_programID, (uniformName + ".pos").c_str());
+        glUniform3f(posID, currentLight.pos[0], currentLight.pos[1], currentLight.pos[2]);
+
+        //normalize light direction
+        glm::vec3 normalizedLightDir = glm::normalize(glm::vec3(currentLight.dir));
+        GLint dirID = glGetUniformLocation(m_programID, (uniformName + ".dir").c_str());
+        glUniform3f(dirID, normalizedLightDir[0], normalizedLightDir[1], normalizedLightDir[2]);
+
+        GLint penumbraID = glGetUniformLocation(m_programID, (uniformName + ".penumbra").c_str());
+        glUniform1f(penumbraID, currentLight.penumbra);
+
+        GLint angleID = glGetUniformLocation(m_programID, (uniformName + ".angle").c_str());
+        glUniform1f(angleID, currentLight.angle);
+    }
+
+    GLint lightCountID = glGetUniformLocation(m_programID, "numLights");
+    glUniform1i(lightCountID, lightCount);
+
+    //send the global data on lighting coefficients to the GPU as uniforms
+    GLint globalAmbientID = glGetUniformLocation(m_programID, "globalAmbient");
+    glUniform1f(globalAmbientID, m_metaData.globalData.ka);
+
+    GLint globalDiffuseID = glGetUniformLocation(m_programID, "globalDiffuse");
+    glUniform1f(globalDiffuseID, m_metaData.globalData.kd);
+
+    GLint globalSpecularID = glGetUniformLocation(m_programID, "globalSpecular");
+    glUniform1f(globalSpecularID, m_metaData.globalData.ks);
+
+    //call logic from camera.cpp to get the Projection * view matrix using current near and far plane settings
+    float nearPlane = settings.nearPlane;
+    float farPlane = settings.farPlane;
+    m_prevNearPlane = nearPlane;
+    m_prevFarPlane = farPlane;
+
+    m_sceneWidth = size().width() * m_devicePixelRatio;
+    m_sceneHeight = size().height() * m_devicePixelRatio;
+    m_sceneCamera.setCameraData(m_metaData.cameraData);
+
+    //send necessary camera data (camera pos) to the GPU to be used for lighting
+    glm::vec3 cameraPos = m_sceneCamera.getCameraPos();
+    GLint cameraPosID = glGetUniformLocation(m_programID, "cameraPos");
+    glUniform3f(cameraPosID, cameraPos.x, cameraPos.y, cameraPos.z);
+
+    //compute the view and projection matrix
+    glm::mat4 vpMatrix = m_sceneCamera.getViewProjectionMatrix(nearPlane, farPlane, m_sceneWidth, m_sceneHeight);
+
+    //send the projection * view matrix to the GPU as a uniform
+    GLuint MatrixID = glGetUniformLocation(m_programID, "vpMatrix");
+    glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &vpMatrix[0][0]);
+}
+
+//l-system CODE:
+/**
+ * @brief This function adds a shape to the scene's shape data
+ */
+void Realtime::addShape(PrimitiveType type, const glm::mat4 &ctm, const SceneMaterial &material) {
+    RenderShapeData shape;
+    shape.primitive.type = type;
+    shape.primitive.material = material;
+    shape.ctm = ctm;
+
+    switch (type) {
+        case PrimitiveType::PRIMITIVE_CYLINDER: {
+            shape.tessellatedShape = std::make_unique<Cylinder>();
+            break;
+        }
+        case PrimitiveType::PRIMITIVE_CONE: {
+            shape.tessellatedShape = std::make_unique<Cone>();
+            break;
+        }
+        case PrimitiveType::PRIMITIVE_CUBE: {
+            shape.tessellatedShape = std::make_unique<Cube>();
+            break;
+        }
+        case PrimitiveType::PRIMITIVE_SPHERE: {
+            shape.tessellatedShape = std::make_unique<Sphere>();
+            break;
+        }
+        default:
+            return;
+    }
+
+    m_metaData.shapes.push_back(std::move(shape));
+}
+
+//l-system CODE:
+/**
+ * @brief This function parses through the shapes in the scene to search for cubes that are
+ * markers where trees will be. For each of these markers, the function generates an L-system
+ * and then iterates through all the branches and leaves in that L-system, generating primitive
+ * geometry (cylinders and cones) according to those branches and leaves. It finally adds all of
+ * those primitives to the scene's shape data to be rendered
+ */
+void Realtime::addTrees() {
+    //defining appearance of branches
+    m_barkMaterial.cAmbient  = glm::vec4(0.06f, 0.05f, 0.05f, 1.f);
+    m_barkMaterial.cDiffuse  = glm::vec4(0.16f, 0.12f, 0.10f, 1.f);
+    m_barkMaterial.cSpecular = glm::vec4(0.02f, 0.02f, 0.02f, 1.f);
+    m_barkMaterial.shininess = 5.f;
+
+    //defining appearance of leaves
+    m_leafMaterial.cAmbient  = glm::vec4(0.08f, 0.05f, 0.02f, 1.f);
+    m_leafMaterial.cDiffuse  = glm::vec4(0.30f, 0.20f, 0.07f, 1.f);
+    m_leafMaterial.cSpecular = glm::vec4(0.f, 0.f, 0.f, 1.f);
+    m_leafMaterial.shininess = 1.f;
+
+    //searching for placeholder cubes:
+    std::vector<glm::mat4> anchors;
+    std::vector<RenderShapeData> remainingShapes;
+
+    for (RenderShapeData &shape : m_metaData.shapes) {
+        float shininessDiff = std::fabs(shape.primitive.material.shininess - kTreeMarkerShininess);
+
+        if (shininessDiff < 0.5f) {
+            anchors.push_back(shape.ctm);
+        } else {
+            remainingShapes.push_back(std::move(shape));
+        }
+    }
+
+    m_metaData.shapes = std::move(remainingShapes);
+
+    //for every placeholder cube define a unique tree geometry
+    for (int i = 0; i < anchors.size(); ++i) {
+        //get the placeholder's ctm
+        const glm::mat4 &ctm = anchors[i];
+
+        //get the placeholder's position and height:
+        glm::vec3 basePos = glm::vec3(ctm * glm::vec4(0.f, -0.5f, 0.f, 1.f));
+        float height = glm::length(glm::vec3(ctm[1]));
+
+        //get the placeholder's rotation:
+        glm::mat3 rot = glm::mat3(glm::normalize(glm::vec3(ctm[0])),
+                      glm::normalize(glm::vec3(ctm[1])),
+                      glm::normalize(glm::vec3(ctm[2])));
+
+        //get the tree to world space matrix
+        glm::mat4 treeToWorld = glm::translate(glm::mat4(1.f), basePos) *
+                                glm::mat4(rot) *
+                                glm::scale(glm::mat4(1.f), glm::vec3(height));
+
+        //define the specific params for this unique tree
+        LSystemParams params = m_treeParams;
+        params.seed = m_treeBaseSeed + i;
+
+        std::mt19937 rng = std::mt19937(params.seed);
+        std::uniform_real_distribution<float> jitter = std::uniform_real_distribution<float>(-0.5f, 0.5f);
+
+        params.angle = params.angle + jitter(rng) * 15.0f;
+        params.wobble = params.wobble + jitter(rng) * 6.0f;
+        params.tropism = params.tropism + jitter(rng) * 0.08f;
+
+        //produce LSystemResult given the params which gives us segments and leaves
+        LSystemResult lsystemTree = lsystem::generate(params);
+
+        //generate all actual primitive geometry for segments
+        for (const Segment &seg: lsystemTree.segments) {
+            PrimitiveType type;
+            if (seg.isTip) {
+                type = PrimitiveType::PRIMITIVE_CONE;
+            } else {
+                type = PrimitiveType::PRIMITIVE_CYLINDER;
+            }
+
+            addShape(type, treeToWorld * lsystem::segmentToMatrix(seg), m_barkMaterial);
+        }
+
+        //generate all actual primitive geometry for leaves
+        std::uniform_real_distribution<float> roll = std::uniform_real_distribution<float>(0.f, 6.2831853f);
+        for (const Leaf &l : lsystemTree.leaves) {
+            glm::mat4 up, down;
+            lsystem::leafMatrices(l, roll(rng), up, down);
+            addShape(PrimitiveType::PRIMITIVE_CONE, treeToWorld * up,   m_leafMaterial);
+            addShape(PrimitiveType::PRIMITIVE_CONE, treeToWorld * down, m_leafMaterial);
+        }
+    }
+}
+
+
+/**
+ * @brief Helper function that goes through all the shapes in the scene and calls logic
+ * to tessellate the shapes into vertex data
+ * @return
+ */
+std::vector<float> Realtime::updateVertexData(){
+    //clear any old vertex data
+    m_vertexData.clear();
+    m_tessellatedShapes.clear();
+
+    //gets the current teselation params from settings
+    int tessellationParam1 = settings.shapeParameter1;
+    int tessellationParam2 = settings.shapeParameter2;
+    m_prevTessellationParam1 = tessellationParam1;
+    m_prevTessellationParam2 = tessellationParam2;
+
+    //get all the shapes in the scene
+    const std::vector<RenderShapeData>& shapes = m_metaData.shapes;
+
+    //loop through all shapes
+    for (const auto& shape : shapes) {
+        //get shape's vertices and normals (vertex data)
+        std::vector<float> shapeVertexData = shape.tessellatedShape->getVertexData(tessellationParam1, tessellationParam2);
+
+        //get where in the vertex buffer this shape's vertex data will start
+        //divide by 6 because openGL expects things in terms of vertices not float elements
+        int vertexOffset = m_vertexData.size() / 6;
+
+        //append shape's vertex data to total vertex data
+        m_vertexData.insert(
+            m_vertexData.end(),
+            std::make_move_iterator(shapeVertexData.begin()),
+            std::make_move_iterator(shapeVertexData.end())
+            );
+
+        //get total numbers of vertices in the shape
+        //divide by 6 because openGL expects things in terms of vertices not float elements
+        int vertexCount = shapeVertexData.size() / 6;
+        glm::mat4 shapeModelMatrix = shape.ctm;
+
+        //populate custom struct with info that will be used in draw calls
+        ShapeVertexData shapeVertexPackage{
+            vertexOffset,
+            vertexCount,
+            shapeModelMatrix,
+            shape.primitive,
+            shape.primitive.material
+        };
+
+        m_tessellatedShapes.push_back(shapeVertexPackage);
+    }
+
+    return m_vertexData;
+}
+
+void Realtime::paintGL() {
+    // Students: anything requiring OpenGL calls every frame should be done here
+    //GL clear call
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    //bind vao
+    glBindVertexArray(m_vao);
+
+    //bind our shader program
+    glUseProgram(m_programID);
+
+    //getting uniform locations (these will not change)
+    GLint modelMatrixID = glGetUniformLocation(m_programID, "shapeModelMatrix");
+    GLint inverseTransposeModelMatrixID = glGetUniformLocation(m_programID, "inverseTransposeModelMatrix");
+
+    GLint materialAmbientRedID = glGetUniformLocation(m_programID, "materialAmbientRed");
+    GLint materialAmbientGreenID = glGetUniformLocation(m_programID, "materialAmbientGreen");
+    GLint materialAmbientBlueID = glGetUniformLocation(m_programID, "materialAmbientBlue");
+
+    GLint materialDiffuseRedID = glGetUniformLocation(m_programID, "materialDiffuseRed");
+    GLint materialDiffuseGreenID = glGetUniformLocation(m_programID, "materialDiffuseGreen");
+    GLint materialDiffuseBlueID = glGetUniformLocation(m_programID, "materialDiffuseBlue");
+
+    GLint materialSpecularRedID = glGetUniformLocation(m_programID, "materialSpecularRed");
+    GLint materialSpecularGreenID = glGetUniformLocation(m_programID, "materialSpecularGreen");
+    GLint materialSpecularBlueID = glGetUniformLocation(m_programID, "materialSpecularBlue");
+
+    GLint shininessID = glGetUniformLocation(m_programID, "shininess");
+
+    //loop through all the shapes
+    for (auto &shape : m_tessellatedShapes) {
+        //send the shape's CTM to the GPU as a uniform
+        glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &shape.modelMatrix[0][0]);
+
+        //send the inverse transpose of the shape's CTM to the GPU as a uniform
+        glm::mat3 inverseTransposeModelMatrix = glm::transpose(glm::inverse(glm::mat3(shape.modelMatrix)));
+
+        glUniformMatrix3fv(inverseTransposeModelMatrixID, 1, GL_FALSE, &inverseTransposeModelMatrix[0][0]);
+
+        //send the shape's color, shininess, other material information to the GPU as a uniform
+        glUniform1f(materialAmbientRedID, shape.material.cAmbient[0]);
+        glUniform1f(materialAmbientGreenID, shape.material.cAmbient[1]);
+        glUniform1f(materialAmbientBlueID, shape.material.cAmbient[2]);
+
+        glUniform1f(materialDiffuseRedID, shape.material.cDiffuse[0]);
+        glUniform1f(materialDiffuseGreenID, shape.material.cDiffuse[1]);
+        glUniform1f(materialDiffuseBlueID, shape.material.cDiffuse[2]);
+
+        glUniform1f(materialSpecularRedID, shape.material.cSpecular[0]);
+        glUniform1f(materialSpecularGreenID, shape.material.cSpecular[1]);
+        glUniform1f(materialSpecularBlueID, shape.material.cSpecular[2]);
+
+        glUniform1f(shininessID, shape.material.shininess);
+
+        //call glDrawArrays
+        glDrawArrays(GL_TRIANGLES, shape.vertexOffset, shape.vertexCount);
+    }
+
+    //call draw rain function
+    drawRain();
+
+    //unbind the vao
+    glBindVertexArray(0);
+
+    //release the shader program
+    glUseProgram(0);
+}
+
+//rain code:
+/**
+ * @brief This function checks if rain is enabled (via UI) and if so
+ * binds the rain shader program, sends camera information and
+ * and other params (e.g. time, fall speed, drop length) to the GPU to be used
+ * in the vertex shader and sends the texture to the GPU to be used in the
+ * fragment shader. It then renders the rain drops rendering 4 vertices of
+ * the quad each time all with the same seed. It is called after
+ * the rest of the scene geometry has already been rendered in paintGL()
+ */
+void Realtime::drawRain() {
+    //if the scene has been initialized and rain enabled
+    if (settings.rainEnabled && m_sceneWidth > 0) {
+        glm::vec3 camPos = m_sceneCamera.getCameraPos();
+        glm::mat4 vp = m_sceneCamera.getViewProjectionMatrix(
+            settings.nearPlane, settings.farPlane, m_sceneWidth, m_sceneHeight);
+
+        //use rain program
+        glUseProgram(m_rainProgramID);
+        glBindVertexArray(m_rainVao);
+
+        //bind raindrop texture
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, m_rainTexture);
+
+        //send texture to the GPU
+        GLint textureID = glGetUniformLocation(m_rainProgramID, "rainTex");
+        glUniform1i(textureID, 0);
+
+        //send vp matrix to the GPU
+        GLint vpMatID = glGetUniformLocation(m_rainProgramID, "vpMatrix");
+        glUniformMatrix4fv(vpMatID, 1, GL_FALSE, &vp[0][0]);
+
+        //send camera pos to the GPU
+        GLint cameraPosID = glGetUniformLocation(m_rainProgramID, "cameraPos");
+        glUniform3fv(cameraPosID, 1, &camPos[0]);
+
+        //send time to the GPU
+        GLint timeID = glGetUniformLocation(m_rainProgramID, "time");
+        glUniform1f(timeID, m_totalTime);
+
+        GLint boxID = glGetUniformLocation(m_rainProgramID, "boxSize");
+        glUniform3fv(boxID, 1, &m_rainBoxSize[0]);
+
+        GLint groundID = glGetUniformLocation(m_rainProgramID, "groundY");
+        glUniform1f(groundID, m_rainGroundY);
+
+        GLint fallSpeedID = glGetUniformLocation(m_rainProgramID, "fallSpeed");
+        glUniform1f(fallSpeedID, m_rainFallSpeed);
+
+        GLint streakLengthID = glGetUniformLocation(m_rainProgramID, "streakLength");
+        glUniform1f(streakLengthID, m_rainStreakLength);
+
+        GLint streakWidthID = glGetUniformLocation(m_rainProgramID, "streakWidth");
+        glUniform1f(streakWidthID, m_rainStreakWidth);
+
+        //specify settings for rain
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, m_activeDrops);
+
+        //undo settings for rain and unbind texture
+        glDepthMask(GL_TRUE);
+        glEnable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+}
+
+void Realtime::resizeGL(int w, int h) {
+    // Tells OpenGL how big the screen is
+    glViewport(0, 0, size().width() * m_devicePixelRatio, size().height() * m_devicePixelRatio);
+
+    // Students: anything requiring OpenGL calls when the program starts should be done here
+}
+
+void Realtime::sceneChanged() {
+    if (!isValid()) {
+        return;
+    }
+
+    makeCurrent();
+
+    //clear any previous data
+    m_vertexData.clear();
+    m_tessellatedShapes.clear();
+    m_metaData = RenderData{};
+
+    //bind the vao, vbo, and shader program
+    glBindVertexArray(m_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+    glUseProgram(m_programID);
+
+    initializeScene();
+
+    //unbind vbo and vao
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+
+    doneCurrent();
+
+    update(); // asks for a PaintGL() call to occur
+}
+
+void Realtime::settingsChanged() {
+    if (!isValid()) {
+        return;
+    }
+
+    makeCurrent();
+
+    //rain code:
+    //changing the active number of rain drops based on the rain intensity slider
+    m_activeDrops = static_cast<int>(settings.rainIntensity * m_maxDrops);
+
+    //if the tesselation params have changed:
+    if (settings.shapeParameter1 != m_prevTessellationParam1 || settings.shapeParameter2 != m_prevTessellationParam2) {
+        //update tessellation params
+        m_prevTessellationParam1 = settings.shapeParameter1;
+        m_prevTessellationParam2 = settings.shapeParameter2;
+
+        //call updateGeometryBuffer helper function to get the new vertex data
+        std::vector<GLfloat> newVertexData = updateVertexData();
+
+        //bind the global buffer
+        glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+
+        //copy the new vertex data into the buffer
+        glBufferData(GL_ARRAY_BUFFER, newVertexData.size() * sizeof(GLfloat), newVertexData.data(), GL_STATIC_DRAW);
+
+        //unbind the buffer
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+    }
+
+    //if the near/far plane params have changed:
+    if (settings.nearPlane != m_prevNearPlane || settings.farPlane != m_prevFarPlane) {
+        //bind current program
+        glUseProgram(m_programID);
+
+        //update near/far plane
+        m_prevNearPlane = settings.nearPlane;
+        m_prevFarPlane = settings.farPlane;
+
+        float nearPlane = settings.nearPlane;
+        float farPlane = settings.farPlane;
+
+        //recompute the view and projection matrix
+        glm::mat4 vpMatrix = m_sceneCamera.getViewProjectionMatrix(nearPlane, farPlane, m_sceneWidth, m_sceneHeight);
+
+        //send the projection * view matrix to the GPU as a uniform
+        GLuint MatrixID = glGetUniformLocation(m_programID, "vpMatrix");
+        glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &vpMatrix[0][0]);
+    }
+
+    doneCurrent();
+
+    update(); // asks for a PaintGL() call to occur
+}
+
+// ================== Camera Movement!
+
+void Realtime::keyPressEvent(QKeyEvent *event) {
+    m_keyMap[Qt::Key(event->key())] = true;
+}
+
+void Realtime::keyReleaseEvent(QKeyEvent *event) {
+    m_keyMap[Qt::Key(event->key())] = false;
+}
+
+void Realtime::mousePressEvent(QMouseEvent *event) {
+    if (event->buttons().testFlag(Qt::LeftButton)) {
+        m_mouseDown = true;
+        m_prev_mouse_pos = glm::vec2(event->position().x(), event->position().y());
+    }
+}
+
+void Realtime::mouseReleaseEvent(QMouseEvent *event) {
+    if (!event->buttons().testFlag(Qt::LeftButton)) {
+        m_mouseDown = false;
+    }
+}
+
+void Realtime::mouseMoveEvent(QMouseEvent *event) {
+    if (m_mouseDown) {
+        int posX = event->position().x();
+        int posY = event->position().y();
+        int deltaX = posX - m_prev_mouse_pos.x;
+        int deltaY = posY - m_prev_mouse_pos.y;
+        m_prev_mouse_pos = glm::vec2(posX, posY);
+
+        // Use deltaX and deltaY here to rotate
+
+        //Compute new look/up vectors based on deltaX, deltaY:
+
+        //get current look/up vectors
+        glm::vec4 cameraLook = m_sceneCamera.getCameraLook();
+        glm::vec4 cameraUp = m_sceneCamera.getCameraUp();
+
+        float conversionFactor = 0.005f;
+        //angle of rotation for x change
+        float thetaXChange = -deltaX * conversionFactor;
+        //angle of rotation for y change
+        float thetaYChange = deltaY * conversionFactor;
+
+        glm::vec3 newLook;
+        glm::vec3 newUp;
+
+        //axis of rotation for x change
+        glm::vec3 axisofRotationX = glm::vec3(0.0f, 1.0f, 0.0f);
+        //axis of rotation for y change
+        glm::vec3 axisofRotationY = glm::normalize(glm::cross(glm::vec3(cameraLook), glm::vec3(cameraUp)));
+
+        //call helper for computing rotation matrix with Rodrigues' formula
+        glm::mat3 rotationMatrixX = getRotationMatrix(thetaXChange, axisofRotationX);
+        glm::mat3 rotationMatrixY = getRotationMatrix(thetaYChange, axisofRotationY);
+
+        //compute new look and up vector
+        newLook = rotationMatrixX * rotationMatrixY * glm::vec3(cameraLook);
+        newUp = rotationMatrixX * rotationMatrixY * glm::vec3(cameraUp);
+
+        makeCurrent();
+        glUseProgram(m_programID);
+
+        //update the camera data but with the same position
+        //and with the new look and up vectors:
+        SceneCameraData newCameraData = SceneCameraData{glm::vec4(m_sceneCamera.getCameraPos(), 1.0f),
+                                                        glm::vec4(newLook, 1.0f),
+                                                        glm::vec4(newUp, 1.0f),
+                                                        m_metaData.cameraData.heightAngle,
+                                                        m_metaData.cameraData.aperture,
+                                                        m_metaData.cameraData.focalLength};
+
+        m_sceneCamera.setCameraData(newCameraData);
+
+        //recompute the view and projection matrix (will have chanegd):
+        glm::mat4 vpMatrix = m_sceneCamera.getViewProjectionMatrix(settings.nearPlane, settings.farPlane, m_sceneWidth, m_sceneHeight);
+
+        //send the projection * view matrix to the GPU as a uniform
+        GLuint MatrixID = glGetUniformLocation(m_programID, "vpMatrix");
+        glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &vpMatrix[0][0]);
+
+        doneCurrent();
+
+        update(); // asks for a PaintGL() call to occur
+    }
+}
+
+/**
+ * @brief Helper function that uses Rodrigues' formula to compute
+ * a 3D rotation matrix with an arbitrary angle and axis of rotation
+ */
+glm::mat3 Realtime::getRotationMatrix(float angle, glm::vec3 axis) {
+    glm::mat3 I = glm::mat3(1.0f);
+    glm::vec3 KfirstCol = glm::vec3(0.0f, axis.z, -axis.y);
+    glm::vec3 KsecondCol = glm::vec3(-axis.z, 0.0f, axis.x);
+    glm::vec3 KthirdCol = glm::vec3(axis.y, -axis.x, 0.0f);
+
+    glm::mat3 K = glm::mat3(KfirstCol, KsecondCol, KthirdCol);
+
+    return I + std::sin(angle) * K + (1.0f - std::cos(angle)) * K*K;
+}
+
+
+void Realtime::timerEvent(QTimerEvent *event) {
+    int elapsedms   = m_elapsedTimer.elapsed();
+    float deltaTime = elapsedms * 0.001f;
+    m_elapsedTimer.restart();
+
+    // Use deltaTime and m_keyMap here to move around
+
+    //rain code:
+    //updating the time variable
+    m_totalTime = m_totalTime + deltaTime;
+
+    //get the current camera state
+    glm::vec3 cameraPos = m_sceneCamera.getCameraPos();
+    glm::vec3 look = glm::normalize(glm::vec3(m_sceneCamera.getCameraLook()));
+    glm::vec3 up = glm::vec3(m_sceneCamera.getCameraUp());
+    glm::vec3 right = glm::normalize(glm::cross(look, up));
+
+    //compute desired movement vector handle differently if the key was W, S, A, D
+    glm::vec3 movementDir = glm::vec3(0.0f);
+    if (m_keyMap[Qt::Key_W]) {
+        movementDir = movementDir + look;
+    }
+    if (m_keyMap[Qt::Key_S]) {
+        movementDir = movementDir - look;
+    }
+    if (m_keyMap[Qt::Key_A]) {
+        movementDir = movementDir - right;
+    }
+    if (m_keyMap[Qt::Key_D]) {
+        movementDir = movementDir + right;
+    }
+    if (m_keyMap[Qt::Key_Space]) {
+        movementDir = movementDir + glm::vec3(0.0f, 1.0f, 0.0f);
+    }
+    if (m_keyMap[Qt::Key_Control]) {
+        movementDir = movementDir + glm::vec3(0.0, -1.0f, 0.0f);
+    }
+
+    //if a key is being pressed and we should move
+    if (glm::length(movementDir) > 0.0f) {
+        movementDir = glm::normalize(movementDir);
+
+        //compute new camera position by adding to/subtracting from the current camera pos
+        //by time * desired direction
+        glm::vec3 newCameraPos = cameraPos + 5.0f * deltaTime * movementDir;
+
+        makeCurrent();
+        glUseProgram(m_programID);
+
+        //send new camera position to the GPU:
+        GLint cameraPosID = glGetUniformLocation(m_programID, "cameraPos");
+        glUniform3f(cameraPosID, newCameraPos.x, newCameraPos.y, newCameraPos.z);
+
+        //set the m_sceneCamera data anew by setting m_metaData.cameraData.pos to the new position
+        SceneCameraData newCameraData = SceneCameraData{glm::vec4(newCameraPos, 1.0f),
+                                                        glm::vec4(look, 0.0f),
+                                                        glm::vec4(up, 0.0f),
+                                                        m_metaData.cameraData.heightAngle,
+                                                        m_metaData.cameraData.aperture,
+                                                        m_metaData.cameraData.focalLength};
+
+        m_sceneCamera.setCameraData(newCameraData);
+
+        //recompute the view and projection matrix (will have chanegd because of position changing)
+        glm::mat4 vpMatrix = m_sceneCamera.getViewProjectionMatrix(settings.nearPlane, settings.farPlane, m_sceneWidth, m_sceneHeight);
+
+        //send the projection * view matrix to the GPU as a uniform
+        GLuint MatrixID = glGetUniformLocation(m_programID, "vpMatrix");
+        glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &vpMatrix[0][0]);
+
+        doneCurrent();
+    }
+
+    update(); // asks for a PaintGL() call to occur
+}
+
+// DO NOT EDIT
+void Realtime::saveViewportImage(std::string filePath) {
+    // Make sure we have the right context and everything has been drawn
+    makeCurrent();
+
+    GLint viewport[4];
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    int fixedWidth = viewport[2];
+    int fixedHeight = viewport[3];
+
+    // Create Frame Buffer
+    GLuint fbo;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+
+    // Create a color attachment texture
+    GLuint texture;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, fixedWidth, fixedHeight, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+
+    // Optional: Create a depth buffer if your rendering uses depth testing
+    GLuint rbo;
+    glGenRenderbuffers(1, &rbo);
+    glBindRenderbuffer(GL_RENDERBUFFER, rbo);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, fixedWidth, fixedHeight);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rbo);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        std::cerr << "Error: Framebuffer is not complete!" << std::endl;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return;
+    }
+
+    // Render to the FBO
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, fixedWidth, fixedHeight);
+
+    // Clear and render your scene here
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    paintGL();
+
+    // Read pixels from framebuffer
+    std::vector<unsigned char> pixels(fixedWidth * fixedHeight * 3);
+    glReadPixels(0, 0, fixedWidth, fixedHeight, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+
+    // Unbind the framebuffer to return to default rendering to the screen
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // Convert to QImage
+    QImage image(pixels.data(), fixedWidth, fixedHeight, QImage::Format_RGB888);
+    QImage flippedImage = image.mirrored(); // Flip the image vertically
+
+    // Save to file using Qt
+    QString qFilePath = QString::fromStdString(filePath);
+    if (!flippedImage.save(qFilePath)) {
+        std::cerr << "Failed to save image to " << filePath << std::endl;
+    }
+
+    // Clean up
+    glDeleteTextures(1, &texture);
+    glDeleteRenderbuffers(1, &rbo);
+    glDeleteFramebuffers(1, &fbo);
+}

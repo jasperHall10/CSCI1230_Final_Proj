@@ -1,0 +1,130 @@
+#pragma once
+
+// Defined before including GLEW to suppress deprecation messages on macOS
+#ifdef __APPLE__
+#define GL_SILENCE_DEPRECATION
+#endif
+#include <GL/glew.h>
+#include <glm/glm.hpp>
+
+#include <unordered_map>
+#include <QElapsedTimer>
+#include <QOpenGLWidget>
+#include <QTime>
+#include <QTimer>
+
+#include <QOpenGLShaderProgram>
+#include "utils/sceneparser.h"
+#include "camera.h"
+#include <lsystem.h>
+
+
+//l-system additions:
+
+struct ShapeVertexData {
+    int vertexOffset;
+    int vertexCount;
+    glm::mat4 modelMatrix;
+    ScenePrimitive primitive;
+    SceneMaterial material;
+};
+
+class Realtime : public QOpenGLWidget
+{
+public:
+    Realtime(QWidget *parent = nullptr);
+    void finish();                                      // Called on program exit
+    void sceneChanged();
+    void settingsChanged();
+    void saveViewportImage(std::string filePath);
+
+public slots:
+    void tick(QTimerEvent* event);                      // Called once per tick of m_timer
+
+protected:
+    void initializeGL() override;                       // Called once at the start of the program
+    void paintGL() override;                            // Called whenever the OpenGL context changes or by an update() request
+    void resizeGL(int width, int height) override;      // Called when window size changes
+
+private:
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void timerEvent(QTimerEvent *event) override;
+
+    //my helper functions
+    std::vector<float> updateVertexData();
+    void initializeScene();
+    glm::mat3 getRotationMatrix(float angle, glm::vec3 axis);
+    void initializeRain();
+    void drawRain();
+    void finishRain();
+
+    // Tick Related Variables
+    int m_timer;                                        // Stores timer which attempts to run ~60 times per second
+    QElapsedTimer m_elapsedTimer;                       // Stores timer which keeps track of actual time between frames
+
+    // Input Related Variables
+    bool m_mouseDown = false;                           // Stores state of left mouse button
+    glm::vec2 m_prev_mouse_pos;                         // Stores mouse position
+    std::unordered_map<Qt::Key, bool> m_keyMap;         // Stores whether keys are pressed or not
+
+    // Device Correction Variables
+    double m_devicePixelRatio;
+
+    //adding global variables
+    RenderData m_metaData;
+    GLuint m_programID;
+
+    std::vector<ShapeVertexData> m_tessellatedShapes;
+    std::vector<float> m_vertexData;
+
+    float m_prevNearPlane;
+    float m_prevFarPlane;
+    int m_sceneWidth = 0;
+    int m_sceneHeight;
+    camera m_sceneCamera;
+
+    int m_prevTessellationParam1;
+    int m_prevTessellationParam2;
+
+    GLuint m_vbo;
+    GLuint m_vao;
+
+
+    //rain additions:
+
+    //rain shader program variables
+    GLuint m_rainProgramID;
+    GLuint m_rainVao = 0;
+    GLuint m_rainQuadVbo = 0;
+    GLuint m_rainSeedVbo = 0;
+    GLuint m_rainTexture = 0;
+
+    //time for updating position
+    float m_totalTime = 0.f;
+
+    int   m_maxDrops    = 30000;
+    int   m_activeDrops = 8000;
+
+    glm::vec3 m_rainBoxSize = glm::vec3(30.f, 20.f, 30.f);
+    float m_rainGroundY      = 0.f;
+    float m_rainFallSpeed    = 15.f;
+    float m_rainStreakLength = 0.6f;
+    float m_rainStreakWidth  = 0.02f;
+
+
+    //l-system additions:
+    void addTrees();
+    void addShape(PrimitiveType type, const glm::mat4 &ctm, const SceneMaterial &material);
+
+    LSystemParams m_treeParams;
+    SceneMaterial m_barkMaterial;
+    SceneMaterial m_leafMaterial;
+
+    unsigned m_treeBaseSeed = 2024;
+    //special marker for scene file
+    static constexpr float kTreeMarkerShininess = 777.f;
+};
