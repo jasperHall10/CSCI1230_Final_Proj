@@ -48,6 +48,17 @@ void Realtime::finish() {
     glDeleteBuffers(1, &m_vbo);
     glDeleteVertexArrays(1, &m_vao);
 
+    //call finishRain()
+    finishRain();
+
+    //call finish on dof and crepuscular stuff
+    this->m_sceneFB.destroy();
+    this->m_finFB.destroy();
+
+    this->m_crepuscular.destroyGL();
+    this->m_dof.destroyGL();
+    this->m_quad.destroyGL();
+
     this->doneCurrent();
 }
 
@@ -119,6 +130,18 @@ void Realtime::initializeGL() {
 
     //call initialize rain function
     initializeRain();
+
+    //call glInit functions for dof and crepuscular
+    //IS THIS THE CORRECT ORDER???
+    int fboWidth  = size().width()  * m_devicePixelRatio;
+    int fboHeight = size().height() * m_devicePixelRatio;
+
+    this->m_sceneFB.create(fboWidth, fboHeight, GL_RGBA, Depth::Texture);
+    this->m_finFB.create(fboWidth, fboHeight, GL_RGBA8, Depth::None);
+
+    this->m_quad.glInit();
+    this->m_crepuscular.glInit();
+    this->m_dof.glInit();
 }
 
 //rain code:
@@ -485,6 +508,23 @@ std::vector<float> Realtime::updateVertexData(){
 
 void Realtime::paintGL() {
     // Students: anything requiring OpenGL calls every frame should be done here
+    //crepuscular and dof things:
+
+    GLint boundFBO = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &boundFBO);
+
+    int fboWidth  = size().width()  * m_devicePixelRatio;
+    int fboHeight = size().height() * m_devicePixelRatio;
+
+    bool useRays = settings.screenRaysEnabled && m_sceneWidth > 0;
+
+    if (useRays) {                      // render the scene offscreen only when rays are on
+        m_sceneFB.bind();
+        glViewport(0, 0, fboWidth, fboHeight);
+    }
+
+    glEnable(GL_DEPTH_TEST);
+
     //GL clear call
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -549,6 +589,40 @@ void Realtime::paintGL() {
 
     //release the shader program
     glUseProgram(0);
+
+    //call paint() methods on dof and crepuscular objects
+    if (useRays) {
+        // the moon is the scene's first directional light
+        glm::vec3 moonDir(0.f, -1.f, 0.f), moonColor(1.f);
+        for (const SceneLightData &l : m_metaData.lights) {
+            if (l.type == LightType::LIGHT_DIRECTIONAL) {
+                moonDir   = glm::normalize(glm::vec3(l.dir));
+                moonColor = glm::vec3(l.color);
+                break;
+            }
+        }
+
+        glm::mat4 view = m_sceneCamera.getViewMatrix();
+        glm::mat4 proj = m_sceneCamera.getPerspectiveMatrix(settings.nearPlane, settings.farPlane, fboWidth, fboHeight);
+        glm::vec3 look = glm::normalize(glm::vec3(m_sceneCamera.getCameraLook()));
+
+        auto drawSilhouettes = [this](GLuint prog) {
+            GLint modelLoc = glGetUniformLocation(prog, "shapeModelMatrix");
+            glBindVertexArray(m_vao);
+            for (const auto &s : m_tessellatedShapes) {
+                glUniformMatrix4fv(modelLoc, 1, GL_FALSE, &s.modelMatrix[0][0]);
+                glDrawArrays(GL_TRIANGLES, s.vertexOffset, s.vertexCount);
+            }
+            glBindVertexArray(0);
+        };
+
+        m_crepuscular.paint(view, proj, look, drawSilhouettes, moonDir, moonColor,
+                            m_quad, this->m_sceneFB.colorTex(), this->m_finFB.self(), fboWidth, fboHeight);
+    }
+
+    glm::mat4 proj = m_sceneCamera.getPerspectiveMatrix(settings.nearPlane, settings.farPlane, fboWidth, fboHeight);
+    this->m_dof.paint(proj, this->m_quad, this->m_finFB.colorTex(), this->m_sceneFB.depthTex(),
+                      boundFBO, fboWidth, fboHeight);
 }
 
 //rain code:
@@ -628,6 +702,20 @@ void Realtime::resizeGL(int w, int h) {
     glViewport(0, 0, size().width() * m_devicePixelRatio, size().height() * m_devicePixelRatio);
 
     // Students: anything requiring OpenGL calls when the program starts should be done here
+
+    h = std::max(h, 1);
+
+    //TODO: SET ASPECT RATIO IN MY CAMERA CLASS????
+    // this->m_cam.setAspectRatio(float(w)/h);
+
+    //resize for crepuscular and frame buffer
+    w *= this->m_devicePixelRatio;
+    h *= this->m_devicePixelRatio;
+
+    this->m_sceneFB.create(w, h, GL_RGBA, Depth::Texture);
+    this->m_finFB.create(w, h, GL_RGBA8, Depth::None);
+
+    this->m_crepuscular.resize(w, h);
 }
 
 void Realtime::sceneChanged() {

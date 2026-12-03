@@ -18,6 +18,11 @@
 #include "camera.h"
 #include <lsystem.h>
 
+#include <dof.h>
+#include <texture.h>
+#include <crepuscular.h>
+#include <framebuffer.h>
+
 
 //l-system additions:
 
@@ -127,4 +132,16 @@ private:
     unsigned m_treeBaseSeed = 2024;
     //special marker for scene file
     static constexpr float kTreeMarkerShininess = 777.f;
+
+
+    //variables for dof and crepuscular
+
+    Crepuscular m_crepuscular;
+    DepthOfField m_dof;
+    Texture m_quad;
+    FrameBuffer m_sceneFB, m_finFB;
+
+    // Fallbacks
+    glm::vec3 moonlightColor = glm::vec3{0.78f, 0.85f, 1.f};
+    glm::vec3 moonlightDir = glm::vec3{-0.665f, -0.276f, 0.694f};
 };

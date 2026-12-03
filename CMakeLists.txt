@@ -48,6 +48,10 @@ add_executable(${PROJECT_NAME}
     src/shapes/cylinder.h src/shapes/cylinder.cpp
     src/camera.h src/camera.cpp
     src/lsystem.h src/lsystem.cpp
+    src/crepuscular.h src/crepuscular.cpp
+    src/dof.h src/dof.cpp
+    src/framebuffer.h src/framebuffer.cpp
+    src/texture.h src/texture.cpp
 )
 
 # GLM: this creates its library and allows you to `#include "glm/..."`
@@ -75,9 +79,19 @@ qt6_add_resources(${PROJECT_NAME} "Resources"
     FILES
             resources/shaders/default.frag
             resources/shaders/default.vert
+
             resources/shaders/rain.frag
             resources/shaders/rain.vert
             resources/images/raindrop.png
+
+            resources/shaders/black.frag
+            resources/shaders/composite.frag
+            resources/shaders/dof.frag
+            resources/shaders/glow.frag
+            resources/shaders/ray.frag
+            resources/shaders/tex.vert
+
+
 )
 
 # GLEW: this provides support for Windows (including 64-bit)

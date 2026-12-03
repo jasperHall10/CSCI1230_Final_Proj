@@ -12,10 +12,11 @@ public:
     glm::vec3 getCameraPos();
     glm::vec4 getCameraLook();
     glm::vec4 getCameraUp();
-private:
-    SceneCameraData m_cameraData;
+
     glm::mat4 getViewMatrix();
     glm::mat4 getPerspectiveMatrix(float nearPlane, float farPlane, int sceneWidth, int sceneHeight);
+private:
+    SceneCameraData m_cameraData;
 };
 
 #endif // CAMERA_H

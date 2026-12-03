@@ -19,6 +19,25 @@ struct Settings {
     //rain:
     bool rainEnabled = false;
     float rainIntensity = 0.27f;
+
+    //depth of field:
+    bool  dofEnabled = true;
+    float dofFocus = 2.f;
+    float dofAperature = 0.3f;
+    float dofMaxBlur = 30.f;
+
+    //god rays:
+    bool screenRaysEnabled = true;
+    float rayFadeStart = 0.2f;
+    float rayFadeEnd = 0.6f;
+    float rayExposure = 4.2f;
+    float rayDecay = 0.971f;
+    float rayWeight = 0.066f;
+    float rayMaxBrightness = 0.73f;
+    float glowCoreRadius = 0.032f;
+    float glowHaloStrength = 0.0f;
+    float glowHaloFalloff = 20.0f;
+    float skyGlow = 0.03f;
 };
 
 

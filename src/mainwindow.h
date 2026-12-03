@@ -36,8 +36,18 @@ private:
     //rain:
     void connectRain();
 
+    void addFloatSlider(QBoxLayout *layout, const QString &name, float *target,
+                        float min, float max, float step, int decimals);
+
+
     Realtime *realtime;
     AspectRatioWidget *aspectRatioWidget;
+
+    //moon stuff
+    // Moon color picker
+    QPushButton *moonColorButton = nullptr;
+    void onPickMoonColor();
+    void updateMoonSwatch();
 
     // From old Project 6
     // QCheckBox *filter1;

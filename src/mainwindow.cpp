@@ -8,21 +8,40 @@
 #include <QLabel>
 #include <QGroupBox>
 #include <iostream>
+#include <QColorDialog>
+
 
 void MainWindow::initialize() {
     realtime = new Realtime;
     aspectRatioWidget = new AspectRatioWidget(this);
     aspectRatioWidget->setAspectWidget(realtime, 3.f/4.f);
-    QHBoxLayout *hLayout = new QHBoxLayout; // horizontal alignment
-    QVBoxLayout *vLayout = new QVBoxLayout(); // vertical alignment
+    QHBoxLayout *hLayout = new QHBoxLayout;
+    hLayout->setContentsMargins(6, 6, 6, 6);
+    hLayout->setSpacing(6);
+
+    QWidget *sidePanel = new QWidget();
+    sidePanel->setFixedWidth(235);
+    sidePanel->setStyleSheet(
+        "QWidget { font-size: 11px; }"
+        "QGroupBox { border: none; margin: 0px; padding: 0px; }"
+        "QPushButton { padding: 2px 6px; min-height: 18px; }"
+        "QSpinBox, QDoubleSpinBox { padding: 1px 2px; min-height: 18px; max-width: 56px; }"
+        "QSlider::groove:horizontal { height: 4px; background: #555; border-radius: 2px; }"
+        "QSlider::handle:horizontal { width: 10px; height: 10px; margin: -3px 0; background: #ddd; border-radius: 5px; }"
+        );
+
+    QVBoxLayout *vLayout = new QVBoxLayout(sidePanel);
     vLayout->setAlignment(Qt::AlignTop);
-    hLayout->addLayout(vLayout);
+    vLayout->setContentsMargins(2, 2, 2, 2);
+    vLayout->setSpacing(2);
+
+    hLayout->addWidget(sidePanel);
     hLayout->addWidget(aspectRatioWidget, 1);
     this->setLayout(hLayout);
 
     // Create labels in sidebox
     QFont font;
-    font.setPointSize(12);
+    font.setPointSize(10);
     font.setBold(true);
     QLabel *tesselation_label = new QLabel(); // Parameters label
     tesselation_label->setText("Tesselation");
@@ -98,13 +117,13 @@ void MainWindow::initialize() {
     p2Box->setValue(1);
 
     // Adds the slider and number box to the parameter layouts
-    l1->addWidget(p1Slider);
-    l1->addWidget(p1Box);
-    p1Layout->setLayout(l1);
+    // l1->addWidget(p1Slider);
+    // l1->addWidget(p1Box);
+    // p1Layout->setLayout(l1);
 
-    l2->addWidget(p2Slider);
-    l2->addWidget(p2Box);
-    p2Layout->setLayout(l2);
+    // l2->addWidget(p2Slider);
+    // l2->addWidget(p2Box);
+    // p2Layout->setLayout(l2);
 
     // Creates the boxes containing the camera sliders and number boxes
     QGroupBox *nearLayout = new QGroupBox(); // horizonal near slider alignment
@@ -172,15 +191,15 @@ void MainWindow::initialize() {
     rainSlider->setValue(27);
 
     rainLabel = new QLabel("Rain Intensity: 27%");
-    rainLabel->setMinimumWidth(130);
+    // rainLabel->setMinimumWidth(130);
 
     vLayout->addWidget(uploadFile);
     vLayout->addWidget(saveImage);
-    vLayout->addWidget(tesselation_label);
-    vLayout->addWidget(param1_label);
-    vLayout->addWidget(p1Layout);
-    vLayout->addWidget(param2_label);
-    vLayout->addWidget(p2Layout);
+    // vLayout->addWidget(tesselation_label);
+    // vLayout->addWidget(param1_label);
+    // vLayout->addWidget(p1Layout);
+    // vLayout->addWidget(param2_label);
+    // vLayout->addWidget(p2Layout);
     vLayout->addWidget(camera_label);
     vLayout->addWidget(near_label);
     vLayout->addWidget(nearLayout);
@@ -204,15 +223,112 @@ void MainWindow::initialize() {
     vLayout->addWidget(rainSlider);
     vLayout->addWidget(rainLabel);
 
+    // DoF
+    QLabel *dof_label = new QLabel();
+    dof_label->setText("Depth of Field");
+    dof_label->setFont(font);
+    vLayout->addWidget(dof_label);
+    QCheckBox *dofToggle = new QCheckBox("Enable depth of field");
+    dofToggle->setChecked(settings.dofEnabled);
+    vLayout->addWidget(dofToggle);
+    connect(dofToggle, &QCheckBox::toggled, this, [this](bool on) {
+        settings.dofEnabled = on;
+        realtime->settingsChanged();
+    });
+    addFloatSlider(vLayout, "Focus Distance:", &settings.dofFocus, 0.5f, 20.f,  0.25f, 2);
+    addFloatSlider(vLayout, "Aperture:", &settings.dofAperature, 0.f,  1.f,   0.01f, 2);
+    addFloatSlider(vLayout, "Max Blur (px):", &settings.dofMaxBlur, 0.f,  60.f,  0.5f,  1);
+
+    // God rays
+    QLabel *godrays_label = new QLabel();
+    godrays_label->setText("God Rays");
+    godrays_label->setFont(font);
+    vLayout->addWidget(godrays_label);
+    QCheckBox *screenRaysToggle = new QCheckBox("Enable screen-space god rays");
+    screenRaysToggle->setChecked(settings.screenRaysEnabled);
+    vLayout->addWidget(screenRaysToggle);
+    connect(screenRaysToggle, &QCheckBox::toggled, this, [this](bool on) {
+        settings.screenRaysEnabled = on;
+        realtime->settingsChanged();
+    });
+    addFloatSlider(vLayout, "Intensity:", &settings.rayWeight, 0.f,  0.2f, 0.001f, 3);
+    addFloatSlider(vLayout, "Moon Size:", &settings.glowCoreRadius, 0.f,  0.2f, 0.001f, 3);
+    addFloatSlider(vLayout, "Sky Ambience:", &settings.skyGlow, 0.f,  0.1f, 0.0005f, 4);   /* QHBoxLayout *moonColorRow = new QHBoxLayout();
+    moonColorRow->addWidget(new QLabel("Moon Color:"));
+    moonColorButton = new QPushButton();
+    moonColorButton->setFixedSize(48, 22);
+    moonColorRow->addWidget(moonColorButton);
+    moonColorRow->addStretch();
+    vLayout->addLayout(moonColorRow);*/
+    // connect(moonColorButton, &QPushButton::clicked, this, &MainWindow::onPickMoonColor);
+    // updateMoonSwatch();
+
+
     connectUIElements();
 
     // Set default values of 5 for tesselation parameters
-    onValChangeP1(5);
-    onValChangeP2(5);
+    settings.shapeParameter1 = 25;
+    settings.shapeParameter2 = 25;
+    realtime->settingsChanged();
 
     // Set default values for near and far planes
     onValChangeNearBox(0.1f);
     onValChangeFarBox(10.f);
+}
+
+
+void MainWindow::addFloatSlider(QBoxLayout *layout, const QString &name, float *target,
+                                float min, float max, float step, int decimals) {
+    QLabel *label = new QLabel(name);
+    QGroupBox *box = new QGroupBox();
+    QHBoxLayout *row = new QHBoxLayout();
+    row->setContentsMargins(0, 0, 0, 2);
+    row->setSpacing(4);
+
+    // QSlider only holds ints, so it counts in units of `step`.
+    QSlider *slider = new QSlider(Qt::Orientation::Horizontal);
+    slider->setMinimum(int(std::round(min / step)));
+    slider->setMaximum(int(std::round(max / step)));
+    slider->setValue(int(std::round(*target / step)));
+
+    QDoubleSpinBox *spin = new QDoubleSpinBox();
+    spin->setDecimals(decimals);
+    spin->setMinimum(min);
+    spin->setMaximum(max);
+    spin->setSingleStep(step);
+    spin->setValue(*target);
+
+    // Reset restores the value this setting had when the UI was built.
+    const float defaultValue = *target;
+    QPushButton *reset = new QPushButton("Reset");
+    reset->setToolTip(QString("Reset to %1").arg(defaultValue, 0, 'f', decimals));
+    reset->setFixedWidth(38);
+
+    row->addWidget(slider);
+    row->addWidget(spin);
+    row->addWidget(reset);
+    box->setLayout(row);
+    layout->addWidget(label);
+    layout->addWidget(box);
+
+    connect(slider, &QSlider::valueChanged, this, [=, this](int v) {
+        float value = v * step;
+        QSignalBlocker block(spin);
+        spin->setValue(value);
+        *target = value;
+        realtime->settingsChanged();
+    });
+    connect(spin, static_cast<void(QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged),
+            this, [=, this](double value) {
+                QSignalBlocker block(slider);
+                slider->setValue(int(std::round(value / step)));
+                *target = float(value);
+                realtime->settingsChanged();
+            });
+    // Setting the spin box fires its handler above, which syncs the slider and settings.
+    connect(reset, &QPushButton::clicked, this, [=]() {
+        spin->setValue(defaultValue);
+    });
 }
 
 void MainWindow::finish() {
@@ -226,8 +342,8 @@ void MainWindow::connectUIElements() {
     //connectKernelBasedFilter();
     connectUploadFile();
     connectSaveImage();
-    connectParam1();
-    connectParam2();
+    // connectParam1();
+    // connectParam2();
     connectNear();
     connectFar();
     // connectExtraCredit();
@@ -252,17 +368,17 @@ void MainWindow::connectSaveImage() {
     connect(saveImage, &QPushButton::clicked, this, &MainWindow::onSaveImage);
 }
 
-void MainWindow::connectParam1() {
-    connect(p1Slider, &QSlider::valueChanged, this, &MainWindow::onValChangeP1);
-    connect(p1Box, static_cast<void(QSpinBox::*)(int)>(&QSpinBox::valueChanged),
-            this, &MainWindow::onValChangeP1);
-}
+// void MainWindow::connectParam1() {
+//     connect(p1Slider, &QSlider::valueChanged, this, &MainWindow::onValChangeP1);
+//     connect(p1Box, static_cast<void(QSpinBox::*)(int)>(&QSpinBox::valueChanged),
+//             this, &MainWindow::onValChangeP1);
+// }
 
-void MainWindow::connectParam2() {
-    connect(p2Slider, &QSlider::valueChanged, this, &MainWindow::onValChangeP2);
-    connect(p2Box, static_cast<void(QSpinBox::*)(int)>(&QSpinBox::valueChanged),
-            this, &MainWindow::onValChangeP2);
-}
+// void MainWindow::connectParam2() {
+//     connect(p2Slider, &QSlider::valueChanged, this, &MainWindow::onValChangeP2);
+//     connect(p2Box, static_cast<void(QSpinBox::*)(int)>(&QSpinBox::valueChanged),
+//             this, &MainWindow::onValChangeP2);
+// }
 
 void MainWindow::connectNear() {
     connect(nearSlider, &QSlider::valueChanged, this, &MainWindow::onValChangeNearSlider);
@@ -301,6 +417,32 @@ void MainWindow::connectRain() {
 // void MainWindow::onKernelBasedFilter() {
 //     settings.kernelBasedFilter = !settings.kernelBasedFilter;
 //     realtime->settingsChanged();
+// }
+
+// void MainWindow::onPickMoonColor() {
+//     const glm::vec3 original = realtime->getMoonColor();
+//     QColorDialog *dialog = new QColorDialog(
+//         QColor::fromRgbF(original.r, original.g, original.b), this);
+//     dialog->setWindowTitle("Moon color");
+//     dialog->setAttribute(Qt::WA_DeleteOnClose);
+
+//     connect(dialog, &QColorDialog::currentColorChanged, this, [this](const QColor &c) {
+//         realtime->setMoonColor(glm::vec3(c.redF(), c.greenF(), c.blueF()));
+//         updateMoonSwatch();
+//     });
+//     connect(dialog, &QColorDialog::rejected, this, [this, original]() {
+//         realtime->setMoonColor(original);
+//         updateMoonSwatch();
+//     });
+//     dialog->open();
+// }
+
+// void MainWindow::updateMoonSwatch() {
+//     if (!moonColorButton) return;
+//     glm::vec3 c = realtime->getMoonColor();
+//     QColor q = QColor::fromRgbF(std::clamp(c.r, 0.f, 1.f), std::clamp(c.g, 0.f, 1.f),
+//                                 std::clamp(c.b, 0.f, 1.f));
+//     moonColorButton->setStyleSheet(QString("background-color: %1; border: 1px solid #888;").arg(q.name()));
 // }
 
 void MainWindow::onUploadFile() {
