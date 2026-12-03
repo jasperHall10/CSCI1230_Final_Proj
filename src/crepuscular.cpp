@@ -67,6 +67,7 @@ void Crepuscular::paint(const glm::mat4 &view, const glm::mat4 &proj, const glm:
     float aspect = float(w)/h;
     float fade;
     glm::vec2 uv;
+
     if (settings.screenRaysEnabled && this->moonScreenPos(view, proj, camLook, moonDir, uv, fade)) {
         this->paintOcclusion(view, proj, drawSilhouettes, quad, uv, aspect);
         this->paintRays(quad, uv, fade, aspect);

@@ -157,13 +157,13 @@ void MainWindow::initialize() {
     farBox->setValue(100.f);
 
     // Adds the slider and number box to the parameter layouts
-    lnear->addWidget(nearSlider);
-    lnear->addWidget(nearBox);
-    nearLayout->setLayout(lnear);
+    // lnear->addWidget(nearSlider);
+    // lnear->addWidget(nearBox);
+    // nearLayout->setLayout(lnear);
 
-    lfar->addWidget(farSlider);
-    lfar->addWidget(farBox);
-    farLayout->setLayout(lfar);
+    // lfar->addWidget(farSlider);
+    // lfar->addWidget(farBox);
+    // farLayout->setLayout(lfar);
 
     // Extra Credit:
     // ec1 = new QCheckBox();
@@ -200,25 +200,17 @@ void MainWindow::initialize() {
     // vLayout->addWidget(p1Layout);
     // vLayout->addWidget(param2_label);
     // vLayout->addWidget(p2Layout);
-    vLayout->addWidget(camera_label);
-    vLayout->addWidget(near_label);
-    vLayout->addWidget(nearLayout);
-    vLayout->addWidget(far_label);
-    vLayout->addWidget(farLayout);
-
-    // From old Project 6
-    // vLayout->addWidget(filters_label);
-    // vLayout->addWidget(filter1);
-    // vLayout->addWidget(filter2);
-
-    // Extra Credit:
-    // vLayout->addWidget(ec_label);
-    // vLayout->addWidget(ec1);
-    // vLayout->addWidget(ec2);
-    // vLayout->addWidget(ec3);
-    // vLayout->addWidget(ec4);
+    // vLayout->addWidget(camera_label);
+    // vLayout->addWidget(near_label);
+    // vLayout->addWidget(nearLayout);
+    // vLayout->addWidget(far_label);
+    // vLayout->addWidget(farLayout);
 
     //rain code:
+    QLabel *rain_header = new QLabel("Rain");
+    rain_header->setFont(font);
+    vLayout->addWidget(rain_header);
+
     vLayout->addWidget(rainCheckBox);
     vLayout->addWidget(rainSlider);
     vLayout->addWidget(rainLabel);
@@ -269,11 +261,12 @@ void MainWindow::initialize() {
     // Set default values of 5 for tesselation parameters
     settings.shapeParameter1 = 25;
     settings.shapeParameter2 = 25;
-    realtime->settingsChanged();
 
     // Set default values for near and far planes
-    onValChangeNearBox(0.1f);
-    onValChangeFarBox(10.f);
+    settings.nearPlane = 0.1f;
+    settings.farPlane = 100.f;
+
+    realtime->settingsChanged();
 }
 
 
@@ -302,7 +295,8 @@ void MainWindow::addFloatSlider(QBoxLayout *layout, const QString &name, float *
     const float defaultValue = *target;
     QPushButton *reset = new QPushButton("Reset");
     reset->setToolTip(QString("Reset to %1").arg(defaultValue, 0, 'f', decimals));
-    reset->setFixedWidth(38);
+    reset->setFixedWidth(42);
+    reset->setStyleSheet("QPushButton { font-size: 10px; padding: 1px 4px; min-height: 16px; }");
 
     row->addWidget(slider);
     row->addWidget(spin);
@@ -337,16 +331,10 @@ void MainWindow::finish() {
 }
 
 void MainWindow::connectUIElements() {
-    // From old Project 6
-    //connectPerPixelFilter();
-    //connectKernelBasedFilter();
     connectUploadFile();
     connectSaveImage();
-    // connectParam1();
-    // connectParam2();
-    connectNear();
-    connectFar();
-    // connectExtraCredit();
+    // connectNear();
+    // connectFar();
     //rain code:
     connectRain();
 }
@@ -368,36 +356,18 @@ void MainWindow::connectSaveImage() {
     connect(saveImage, &QPushButton::clicked, this, &MainWindow::onSaveImage);
 }
 
-// void MainWindow::connectParam1() {
-//     connect(p1Slider, &QSlider::valueChanged, this, &MainWindow::onValChangeP1);
-//     connect(p1Box, static_cast<void(QSpinBox::*)(int)>(&QSpinBox::valueChanged),
-//             this, &MainWindow::onValChangeP1);
+// void MainWindow::connectNear() {
+//     connect(nearSlider, &QSlider::valueChanged, this, &MainWindow::onValChangeNearSlider);
+//     connect(nearBox, static_cast<void(QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged),
+//             this, &MainWindow::onValChangeNearBox);
 // }
 
-// void MainWindow::connectParam2() {
-//     connect(p2Slider, &QSlider::valueChanged, this, &MainWindow::onValChangeP2);
-//     connect(p2Box, static_cast<void(QSpinBox::*)(int)>(&QSpinBox::valueChanged),
-//             this, &MainWindow::onValChangeP2);
+// void MainWindow::connectFar() {
+//     connect(farSlider, &QSlider::valueChanged, this, &MainWindow::onValChangeFarSlider);
+//     connect(farBox, static_cast<void(QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged),
+//             this, &MainWindow::onValChangeFarBox);
 // }
 
-void MainWindow::connectNear() {
-    connect(nearSlider, &QSlider::valueChanged, this, &MainWindow::onValChangeNearSlider);
-    connect(nearBox, static_cast<void(QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged),
-            this, &MainWindow::onValChangeNearBox);
-}
-
-void MainWindow::connectFar() {
-    connect(farSlider, &QSlider::valueChanged, this, &MainWindow::onValChangeFarSlider);
-    connect(farBox, static_cast<void(QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged),
-            this, &MainWindow::onValChangeFarBox);
-}
-
-// void MainWindow::connectExtraCredit() {
-//     connect(ec1, &QCheckBox::clicked, this, &MainWindow::onExtraCredit1);
-//     connect(ec2, &QCheckBox::clicked, this, &MainWindow::onExtraCredit2);
-//     connect(ec3, &QCheckBox::clicked, this, &MainWindow::onExtraCredit3);
-//     connect(ec4, &QCheckBox::clicked, this, &MainWindow::onExtraCredit4);
-// }
 
 //rain code:
 void MainWindow::connectRain() {
@@ -408,16 +378,6 @@ void MainWindow::connectRain() {
         rainLabel->setText(QString("Rain Intensity: %1%").arg(value));
     });
 }
-
-// From old Project 6
-// void MainWindow::onPerPixelFilter() {
-//     settings.perPixelFilter = !settings.perPixelFilter;
-//     realtime->settingsChanged();
-// }
-// void MainWindow::onKernelBasedFilter() {
-//     settings.kernelBasedFilter = !settings.kernelBasedFilter;
-//     realtime->settingsChanged();
-// }
 
 // void MainWindow::onPickMoonColor() {
 //     const glm::vec3 original = realtime->getMoonColor();

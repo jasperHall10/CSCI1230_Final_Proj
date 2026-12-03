@@ -518,10 +518,8 @@ void Realtime::paintGL() {
 
     bool useRays = settings.screenRaysEnabled && m_sceneWidth > 0;
 
-    if (useRays) {                      // render the scene offscreen only when rays are on
-        m_sceneFB.bind();
-        glViewport(0, 0, fboWidth, fboHeight);
-    }
+    m_sceneFB.bind();
+    glViewport(0, 0, fboWidth, fboHeight);
 
     glEnable(GL_DEPTH_TEST);
 
@@ -591,7 +589,7 @@ void Realtime::paintGL() {
     glUseProgram(0);
 
     //call paint() methods on dof and crepuscular objects
-    if (useRays) {
+    if (m_sceneWidth > 0) {
         // the moon is the scene's first directional light
         glm::vec3 moonDir(0.f, -1.f, 0.f), moonColor(1.f);
         for (const SceneLightData &l : m_metaData.lights) {
