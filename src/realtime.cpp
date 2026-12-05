@@ -741,7 +741,73 @@ void Realtime::sceneChanged() {
 
     doneCurrent();
 
+    // does camera paths for proj6, basically it defines the control points for the spline
+    // start camera at position specified in the scene
+    if (m_sceneWidth > 0) {
+        m_cameraPath.setControlPoints({
+            {0.15f, 0.62f, 6.8f},
+            {-0.55f, 0.65f, 3.5f},
+            {0.75f, 0.60f, 0.5f},
+            {-0.30f, 0.68f, -2.3f},
+            {0.90f, 0.62f, -5.5f},
+            {-0.35f, 0.66f, -8.8f},
+            {0.25f, 0.62f, -12.2f}});
+
+        // // at scene load
+        // m_pathTime = 0.f;
+        // m_pathPlaying = true;
+        // // m_cameraPos = m_cameraPath.getPosition(0.f);
+
+        // glm::vec3 p0 = m_cameraPath.getPosition(0.f);
+        // glm::vec3 p1 = m_cameraPath.getPosition(0.02f);
+        // applyCamera(p0, glm::normalize(p1 - p0), glm::vec3(0.f, 1.f, 0.f));
+
+        // update(); // asks for a PaintGL() call to occur
+    }
+
     update(); // asks for a PaintGL() call to occur
+}
+
+void Realtime::applyCamera(const glm::vec3 &pos, const glm::vec3 &look, const glm::vec3 &up) {
+    makeCurrent();
+    glUseProgram(m_programID);
+
+    // new camera data: same lens settings, new pose
+    SceneCameraData data = SceneCameraData{glm::vec4(pos, 1.0f),
+                                           glm::vec4(look, 0.0f),
+                                           glm::vec4(up, 0.0f),
+                                           m_metaData.cameraData.heightAngle,
+                                           m_metaData.cameraData.aperture,
+                                           m_metaData.cameraData.focalLength};
+    m_sceneCamera.setCameraData(data);
+
+    // Phong specular needs the camera position
+    glUniform3f(glGetUniformLocation(m_programID, "cameraPos"), pos.x, pos.y, pos.z);
+
+    // view-projection changes whenever the pose does
+    glm::mat4 vp = m_sceneCamera.getViewProjectionMatrix(settings.nearPlane, settings.farPlane,
+                                                         m_sceneWidth, m_sceneHeight);
+    glUniformMatrix4fv(glGetUniformLocation(m_programID, "vpMatrix"), 1, GL_FALSE, &vp[0][0]);
+
+    glUseProgram(0);
+    doneCurrent();
+}
+
+void Realtime::startCameraPath() {
+    if (m_sceneWidth <= 0) {
+        return;
+    }        // no scene loaded yet
+
+    m_pathTime = 0.f;                   // back to the beginning
+    m_pathPlaying = true;
+
+    // start the smoothed look direction pointing along the path (used in section 2)
+    glm::vec3 p0 = m_cameraPath.getPosition(0.f);
+    glm::vec3 p1 = m_cameraPath.getPosition(0.08f);
+    glm::vec3 look = glm::normalize(p1 - p0);
+    applyCamera(p0, look, glm::vec3(0.f, 1.f, 0.f));
+
+    setFocus();                         // so WASD works right after clicking the button
 }
 
 void Realtime::settingsChanged() {
@@ -974,6 +1040,25 @@ void Realtime::timerEvent(QTimerEvent *event) {
         glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &vpMatrix[0][0]);
 
         doneCurrent();
+    }
+
+    if (m_sceneWidth > 0 && m_pathPlaying) {
+        m_pathTime += deltaTime * m_controls.pathSpeed;
+        float t = glm::clamp(m_pathTime / m_pathDuration, 0.f, 1.f);
+
+        glm::vec3 pos = m_cameraPath.getPosition(t);
+
+        // face along the direction of travel: sample a little further down the path
+        glm::vec3 ahead = m_cameraPath.getPosition(glm::min(t + 0.02f, 1.f));
+        glm::vec3 look  = ahead - pos;
+        if (glm::length(look) < 1e-4f) {
+            look = glm::vec3(m_sceneCamera.getCameraLook());   // end of path: keep current facing
+        }
+        look = glm::normalize(look);
+
+        applyCamera(pos, look, glm::vec3(0.f, 1.f, 0.f));
+
+        if (t >= 1.f) m_pathPlaying = false;
     }
 
     update(); // asks for a PaintGL() call to occur

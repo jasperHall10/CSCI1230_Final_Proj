@@ -75,6 +75,11 @@ private:
     QSlider *rainSlider;
     QLabel *rainLabel;
 
+    //camera path:
+    QPushButton *cameraPathButton;
+    void connectCameraPath();
+    void onCameraPath();
+
 private slots:
     // From old Project 6
     // void onPerPixelFilter();

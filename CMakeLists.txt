@@ -52,6 +52,8 @@ add_executable(${PROJECT_NAME}
     src/dof.h src/dof.cpp
     src/framebuffer.h src/framebuffer.cpp
     src/texture.h src/texture.cpp
+    src/camerapath.h src/camerapath.cpp
+    src/featurecontrols.h
 )
 
 # GLM: this creates its library and allows you to `#include "glm/..."`

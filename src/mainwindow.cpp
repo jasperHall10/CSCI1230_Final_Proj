@@ -191,7 +191,9 @@ void MainWindow::initialize() {
     rainSlider->setValue(27);
 
     rainLabel = new QLabel("Rain Intensity: 27%");
-    // rainLabel->setMinimumWidth(130);
+
+    cameraPathButton = new QPushButton("Play Camera Path");
+    vLayout->addWidget(cameraPathButton);
 
     vLayout->addWidget(uploadFile);
     vLayout->addWidget(saveImage);
@@ -337,6 +339,7 @@ void MainWindow::connectUIElements() {
     // connectFar();
     //rain code:
     connectRain();
+    connectCameraPath();
 }
 
 
@@ -377,6 +380,15 @@ void MainWindow::connectRain() {
     connect(rainSlider, &QSlider::valueChanged, this, [this](int value) {
         rainLabel->setText(QString("Rain Intensity: %1%").arg(value));
     });
+}
+
+//camera path:
+void MainWindow::connectCameraPath() {
+    connect(cameraPathButton, &QPushButton::clicked, this, &MainWindow::onCameraPath);
+}
+
+void MainWindow::onCameraPath() {
+    realtime->startCameraPath();
 }
 
 // void MainWindow::onPickMoonColor() {

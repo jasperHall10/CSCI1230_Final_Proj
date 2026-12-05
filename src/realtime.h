@@ -23,6 +23,9 @@
 #include <crepuscular.h>
 #include <framebuffer.h>
 
+#include "camerapath.h"
+#include "featurecontrols.h"
+
 
 //l-system additions:
 
@@ -42,6 +45,7 @@ public:
     void sceneChanged();
     void settingsChanged();
     void saveViewportImage(std::string filePath);
+    void startCameraPath();
 
 public slots:
     void tick(QTimerEvent* event);                      // Called once per tick of m_timer
@@ -99,7 +103,7 @@ private:
     GLuint m_vao;
 
 
-    //rain additions:
+    //variables for rain:
 
     //rain shader program variables
     GLuint m_rainProgramID;
@@ -121,7 +125,7 @@ private:
     float m_rainStreakWidth  = 0.02f;
 
 
-    //l-system additions:
+    //variables for l-system:
     void addTrees();
     void addShape(PrimitiveType type, const glm::mat4 &ctm, const SceneMaterial &material);
 
@@ -134,8 +138,7 @@ private:
     static constexpr float kTreeMarkerShininess = 777.f;
 
 
-    //variables for dof and crepuscular
-
+    //variables for dof and crepuscular:
     Crepuscular m_crepuscular;
     DepthOfField m_dof;
     Texture m_quad;
@@ -144,4 +147,17 @@ private:
     // Fallbacks
     glm::vec3 moonlightColor = glm::vec3{0.78f, 0.85f, 1.f};
     glm::vec3 moonlightDir = glm::vec3{-0.665f, -0.276f, 0.694f};
+
+
+    //variables for camera path:
+
+    CameraPath m_cameraPath;
+
+    float m_pathTime = 0.f;
+    float m_pathDuration = 40.f; // seconds
+    bool m_pathPlaying = false;
+    FeatureControls m_controls;
+
+    //for integrating camera class with camera path:
+    void applyCamera(const glm::vec3 &pos, const glm::vec3 &look, const glm::vec3 &up);
 };
