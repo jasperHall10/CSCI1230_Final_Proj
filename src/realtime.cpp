@@ -59,6 +59,13 @@ void Realtime::finish() {
     this->m_dof.destroyGL();
     this->m_quad.destroyGL();
 
+    m_fogEffect.cleanup();
+    m_invertEffect.cleanup();
+    m_colorGradingEffect.cleanup();
+    m_depthViewEffect.cleanup();
+    m_postProcessPipeline.cleanup();
+    m_sceneDepthBuffer.cleanup();
+
     this->doneCurrent();
 }
 
@@ -142,6 +149,24 @@ void Realtime::initializeGL() {
     this->m_quad.glInit();
     this->m_crepuscular.glInit();
     this->m_dof.glInit();
+
+    // int pixelWidth = size().width() * m_devicePixelRatio;
+    // int pixelHeight = size().height() * m_devicePixelRatio;
+
+    m_sceneDepthBuffer.initialize(fboWidth, fboHeight);
+    m_postProcessPipeline.initialize(fboHeight, fboHeight);
+
+    m_fogEffect.initialize(":/resources/shaders/postprocess/fog.frag");
+    m_invertEffect.initialize(":/resources/shaders/postprocess/invert.frag");
+    m_colorGradingEffect.initialize(":/resources/shaders/postprocess/colorgrading.frag");
+    m_colorGradingEffect.setPreset(static_cast<ColorGradePreset>(settings.colorGradePreset));
+    m_depthViewEffect.initialize(":/resources/shaders/postprocess/depthview.frag");
+
+    // effects run in the order they're added
+    m_postProcessPipeline.addEffect(&m_fogEffect);
+    m_postProcessPipeline.addEffect(&m_invertEffect);
+    m_postProcessPipeline.addEffect(&m_colorGradingEffect);
+    m_postProcessPipeline.addEffect(&m_depthViewEffect);
 }
 
 //rain code:
@@ -508,10 +533,20 @@ std::vector<float> Realtime::updateVertexData(){
 
 void Realtime::paintGL() {
     // Students: anything requiring OpenGL calls every frame should be done here
+    //alexia buffer
+    // remember where the final image should go
+    GLint outputFramebuffer;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &outputFramebuffer);
+
+    // draw the scene into the depth buffer so effects can read its color and depth
+    m_sceneDepthBuffer.bind();
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
     //crepuscular and dof things:
 
     GLint boundFBO = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &boundFBO);
+
 
     int fboWidth  = size().width()  * m_devicePixelRatio;
     int fboHeight = size().height() * m_devicePixelRatio;
@@ -621,6 +656,26 @@ void Realtime::paintGL() {
     glm::mat4 proj = m_sceneCamera.getPerspectiveMatrix(settings.nearPlane, settings.farPlane, fboWidth, fboHeight);
     this->m_dof.paint(proj, this->m_quad, this->m_finFB.colorTex(), this->m_sceneFB.depthTex(),
                       boundFBO, fboWidth, fboHeight);
+
+    // run the post-processing effects, ending on the output
+    FrameInfo frameInfo;
+    frameInfo.depthTexture = m_sceneDepthBuffer.getDepthTexture();
+    frameInfo.nearPlane = settings.nearPlane;
+    frameInfo.farPlane = settings.farPlane;
+    frameInfo.width = m_sceneDepthBuffer.getWidth();
+    frameInfo.height = m_sceneDepthBuffer.getHeight();
+
+    m_postProcessPipeline.run(m_sceneDepthBuffer.getColorTexture(), frameInfo,
+                              outputFramebuffer);
+
+    static auto last = std::chrono::steady_clock::now();
+    static int frames = 0;
+    frames++;
+    auto now = std::chrono::steady_clock::now();
+    if (now - last >= std::chrono::seconds(1)) {
+        std::cout << "FPS: " << frames << std::endl;
+        frames = 0; last = now;
+    }
 }
 
 //rain code:
@@ -703,9 +758,6 @@ void Realtime::resizeGL(int w, int h) {
 
     h = std::max(h, 1);
 
-    //TODO: SET ASPECT RATIO IN MY CAMERA CLASS????
-    // this->m_cam.setAspectRatio(float(w)/h);
-
     //resize for crepuscular and frame buffer
     w *= this->m_devicePixelRatio;
     h *= this->m_devicePixelRatio;
@@ -714,6 +766,9 @@ void Realtime::resizeGL(int w, int h) {
     this->m_finFB.create(w, h, GL_RGBA8, Depth::None);
 
     this->m_crepuscular.resize(w, h);
+
+    m_sceneDepthBuffer.resize(w, h);
+    m_postProcessPipeline.resize(w, h);
 }
 
 void Realtime::sceneChanged() {
@@ -752,17 +807,6 @@ void Realtime::sceneChanged() {
             {0.90f, 0.62f, -5.5f},
             {-0.35f, 0.66f, -8.8f},
             {0.25f, 0.62f, -12.2f}});
-
-        // // at scene load
-        // m_pathTime = 0.f;
-        // m_pathPlaying = true;
-        // // m_cameraPos = m_cameraPath.getPosition(0.f);
-
-        // glm::vec3 p0 = m_cameraPath.getPosition(0.f);
-        // glm::vec3 p1 = m_cameraPath.getPosition(0.02f);
-        // applyCamera(p0, glm::normalize(p1 - p0), glm::vec3(0.f, 1.f, 0.f));
-
-        // update(); // asks for a PaintGL() call to occur
     }
 
     update(); // asks for a PaintGL() call to occur
@@ -860,9 +904,25 @@ void Realtime::settingsChanged() {
         glUniformMatrix4fv(MatrixID, 1, GL_FALSE, &vpMatrix[0][0]);
     }
 
+    m_colorGradingEffect.setPreset(static_cast<ColorGradePreset>(settings.colorGradePreset));
+
+    updatePostProcessFromSettings();
+
     doneCurrent();
 
     update(); // asks for a PaintGL() call to occur
+}
+
+// Project 6: turns the sidebar controls into post-processing settings
+void Realtime::updatePostProcessFromSettings() {
+    m_fogEffect.setEnabled(settings.extraCredit1);
+    FogSettings fogSettings = m_fogEffect.getSettings();
+    fogSettings.fogDistance = settings.fogDistance;
+    m_fogEffect.setSettings(fogSettings);
+
+    m_depthViewEffect.setEnabled(settings.extraCredit2);
+    m_invertEffect.setEnabled(settings.extraCredit3);
+    m_colorGradingEffect.setEnabled(settings.colorGradePreset != 0);
 }
 
 // ================== Camera Movement!

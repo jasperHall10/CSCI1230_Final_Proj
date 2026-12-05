@@ -26,8 +26,10 @@
 #include "camerapath.h"
 #include "featurecontrols.h"
 
-
-//l-system additions:
+#include "depthbuffer/scenedepthbuffer.h"
+#include "postprocess/postprocesspipeline.h"
+#include "fog/fogeffect.h"
+#include "colorgrading/colorgradingeffect.h"
 
 struct ShapeVertexData {
     int vertexOffset;
@@ -160,4 +162,16 @@ private:
 
     //for integrating camera class with camera path:
     void applyCamera(const glm::vec3 &pos, const glm::vec3 &look, const glm::vec3 &up);
+
+
+    //variables for postprocessing:
+    SceneDepthBuffer m_sceneDepthBuffer;
+    PostProcessPipeline m_postProcessPipeline;
+    FogEffect m_fogEffect;
+    PostProcessEffect m_depthViewEffect;
+    PostProcessEffect m_invertEffect;
+    ColorGradingEffect m_colorGradingEffect;
+
+    // reads the sidebar controls
+    void updatePostProcessFromSettings();
 };

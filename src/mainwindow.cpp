@@ -10,6 +10,8 @@
 #include <iostream>
 #include <QColorDialog>
 
+#include <chrono>
+
 
 void MainWindow::initialize() {
     realtime = new Realtime;
@@ -49,6 +51,15 @@ void MainWindow::initialize() {
     QLabel *camera_label = new QLabel(); // Camera label
     camera_label->setText("Camera");
     camera_label->setFont(font);
+
+    QLabel *fog_label = new QLabel(); // Fog section label
+    fog_label->setText("Fog");
+    fog_label->setFont(font);
+    QLabel *fogDistance_label = new QLabel(); // Fog distance label
+    fogDistance_label->setText("Fog Distance:");
+
+    QLabel *colorGrade_label = new QLabel(); // Color grade label
+    colorGrade_label->setText("Color Grade:");
 
     // From old Project 6
     // QLabel *filters_label = new QLabel(); // Filters label
@@ -166,20 +177,18 @@ void MainWindow::initialize() {
     // farLayout->setLayout(lfar);
 
     // Extra Credit:
-    // ec1 = new QCheckBox();
-    // ec1->setText(QStringLiteral("Extra Credit 1"));
-    // ec1->setChecked(false);
+    ec1 = new QCheckBox();
+    ec1->setText(QStringLiteral("Fog"));
+    ec1->setChecked(false);
 
-    // ec2 = new QCheckBox();
-    // ec2->setText(QStringLiteral("Extra Credit 2"));
-    // ec2->setChecked(false);
+    ec2 = new QCheckBox();
+    ec2->setText(QStringLiteral("Show Depth Buffer"));
+    ec2->setChecked(false);
 
-    // ec3 = new QCheckBox();
-    // ec3->setText(QStringLiteral("Extra Credit 3"));
-    // ec3->setChecked(false);
+    ec3 = new QCheckBox();
+    ec3->setText(QStringLiteral("Extra Credit 3"));
+    ec3->setChecked(false);
 
-    // ec4 = new QCheckBox();
-    // ec4->setText(QStringLiteral("Extra Credit 4"));
     // ec4->setChecked(false);
 
     //rain code:
@@ -197,6 +206,35 @@ void MainWindow::initialize() {
 
     vLayout->addWidget(uploadFile);
     vLayout->addWidget(saveImage);
+
+    //fog:
+    QGroupBox *fogLayout = new QGroupBox();
+    QHBoxLayout *lfog = new QHBoxLayout();
+
+    fogSlider = new QSlider(Qt::Orientation::Horizontal);
+    fogSlider->setTickInterval(1);
+    fogSlider->setMinimum(5);
+    fogSlider->setMaximum(100);
+    fogSlider->setValue(50);
+
+    fogBox = new QSpinBox();
+    fogBox->setMinimum(5);
+    fogBox->setMaximum(100);
+    fogBox->setSingleStep(1);
+    fogBox->setValue(50);
+
+    lfog->addWidget(fogSlider);
+    lfog->addWidget(fogBox);
+    fogLayout->setLayout(lfog);
+
+    //color grading:
+    // Color grade dropdown: same order as ColorGradePreset
+    colorGradeBox = new QComboBox();
+    colorGradeBox->addItem("Off");
+    colorGradeBox->addItem("Moonlight");
+    colorGradeBox->addItem("Lonely Night");
+    colorGradeBox->setCurrentIndex(0);
+
     // vLayout->addWidget(tesselation_label);
     // vLayout->addWidget(param1_label);
     // vLayout->addWidget(p1Layout);
@@ -247,13 +285,27 @@ void MainWindow::initialize() {
     });
     addFloatSlider(vLayout, "Intensity:", &settings.rayWeight, 0.f,  0.2f, 0.001f, 3);
     addFloatSlider(vLayout, "Moon Size:", &settings.glowCoreRadius, 0.f,  0.2f, 0.001f, 3);
-    addFloatSlider(vLayout, "Sky Ambience:", &settings.skyGlow, 0.f,  0.1f, 0.0005f, 4);   /* QHBoxLayout *moonColorRow = new QHBoxLayout();
-    moonColorRow->addWidget(new QLabel("Moon Color:"));
-    moonColorButton = new QPushButton();
-    moonColorButton->setFixedSize(48, 22);
-    moonColorRow->addWidget(moonColorButton);
-    moonColorRow->addStretch();
-    vLayout->addLayout(moonColorRow);*/
+    addFloatSlider(vLayout, "Sky Ambience:", &settings.skyGlow, 0.f,  0.1f, 0.0005f, 4);
+
+    vLayout->addWidget(fog_label);
+    vLayout->addWidget(fogDistance_label);
+    vLayout->addWidget(fogLayout);
+
+    vLayout->addWidget(colorGrade_label);
+    vLayout->addWidget(colorGradeBox);
+
+
+    vLayout->addWidget(ec_label);
+    vLayout->addWidget(ec1);
+    vLayout->addWidget(ec2);
+    vLayout->addWidget(ec3);
+
+    // moonColorRow->addWidget(new QLabel("Moon Color:"));
+    // moonColorButton = new QPushButton();
+    // moonColorButton->setFixedSize(48, 22);
+    // moonColorRow->addWidget(moonColorButton);
+    // moonColorRow->addStretch();
+    // vLayout->addLayout(moonColorRow);*/
     // connect(moonColorButton, &QPushButton::clicked, this, &MainWindow::onPickMoonColor);
     // updateMoonSwatch();
 
@@ -267,6 +319,9 @@ void MainWindow::initialize() {
     // Set default values for near and far planes
     settings.nearPlane = 0.1f;
     settings.farPlane = 100.f;
+
+    // Set default value for fog distance
+    onValChangeFog(50);
 
     realtime->settingsChanged();
 }
@@ -340,6 +395,9 @@ void MainWindow::connectUIElements() {
     //rain code:
     connectRain();
     connectCameraPath();
+    connectExtraCredit();
+    connectFog();
+    connectColorGrade();
 }
 
 
@@ -381,6 +439,19 @@ void MainWindow::connectRain() {
         rainLabel->setText(QString("Rain Intensity: %1%").arg(value));
     });
 }
+
+//fog/color grading:
+void MainWindow::connectFog() {
+    connect(fogSlider, &QSlider::valueChanged, this, &MainWindow::onValChangeFog);
+    connect(fogBox, static_cast<void(QSpinBox::*)(int)>(&QSpinBox::valueChanged),
+            this, &MainWindow::onValChangeFog);
+}
+
+void MainWindow::connectColorGrade() {
+    connect(colorGradeBox, &QComboBox::currentIndexChanged,
+            this, &MainWindow::onColorGradeChanged);
+}
+
 
 //camera path:
 void MainWindow::connectCameraPath() {
@@ -502,22 +573,44 @@ void MainWindow::onValChangeFarBox(double newValue) {
     realtime->settingsChanged();
 }
 
+
+//fog/color grading
+void MainWindow::onValChangeFog(int newValue) {
+    QSignalBlocker blockSlider(fogSlider);
+    QSignalBlocker blockBox(fogBox);
+    fogSlider->setValue(newValue);
+    fogBox->setValue(newValue);
+    settings.fogDistance = newValue;
+    realtime->settingsChanged();
+}
+
+void MainWindow::onColorGradeChanged(int index) {
+    settings.colorGradePreset = index;
+    realtime->settingsChanged();
+}
+
+void MainWindow::connectExtraCredit() {
+    connect(ec1, &QCheckBox::clicked, this, &MainWindow::onExtraCredit1);
+    connect(ec2, &QCheckBox::clicked, this, &MainWindow::onExtraCredit2);
+    connect(ec3, &QCheckBox::clicked, this, &MainWindow::onExtraCredit3);
+}
+
 // Extra Credit:
 
-// void MainWindow::onExtraCredit1() {
-//     settings.extraCredit1 = !settings.extraCredit1;
-//     realtime->settingsChanged();
-// }
+void MainWindow::onExtraCredit1() {
+    settings.extraCredit1 = !settings.extraCredit1;
+    realtime->settingsChanged();
+}
 
-// void MainWindow::onExtraCredit2() {
-//     settings.extraCredit2 = !settings.extraCredit2;
-//     realtime->settingsChanged();
-// }
+void MainWindow::onExtraCredit2() {
+    settings.extraCredit2 = !settings.extraCredit2;
+    realtime->settingsChanged();
+}
 
-// void MainWindow::onExtraCredit3() {
-//     settings.extraCredit3 = !settings.extraCredit3;
-//     realtime->settingsChanged();
-// }
+void MainWindow::onExtraCredit3() {
+    settings.extraCredit3 = !settings.extraCredit3;
+    realtime->settingsChanged();
+}
 
 // void MainWindow::onExtraCredit4() {
 //     settings.extraCredit4 = !settings.extraCredit4;

@@ -5,6 +5,7 @@
 #include <QSlider>
 #include <QLabel>
 #include <QSpinBox>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
 #include "realtime.h"
@@ -31,13 +32,17 @@ private:
 
     void connectUploadFile();
     void connectSaveImage();
-    // void connectExtraCredit();
+    void connectExtraCredit();
 
     //rain:
     void connectRain();
 
     void addFloatSlider(QBoxLayout *layout, const QString &name, float *target,
                         float min, float max, float step, int decimals);
+
+    //fog:
+    void connectFog();
+    void connectColorGrade();
 
 
     Realtime *realtime;
@@ -65,9 +70,9 @@ private:
     QDoubleSpinBox *farBox;
 
     // Extra Credit:
-    // QCheckBox *ec1;
-    // QCheckBox *ec2;
-    // QCheckBox *ec3;
+    QCheckBox *ec1;
+    QCheckBox *ec2;
+    QCheckBox *ec3;
     // QCheckBox *ec4;
 
     //rain:
@@ -79,6 +84,11 @@ private:
     QPushButton *cameraPathButton;
     void connectCameraPath();
     void onCameraPath();
+
+    //fog:
+    QSlider *fogSlider;
+    QSpinBox *fogBox;
+    QComboBox *colorGradeBox;
 
 private slots:
     // From old Project 6
@@ -95,13 +105,16 @@ private slots:
     void onValChangeFarBox(double newValue);
 
     // Extra Credit:
-    // void onExtraCredit1();
-    // void onExtraCredit2();
-    // void onExtraCredit3();
+    void onExtraCredit1();
+    void onExtraCredit2();
+    void onExtraCredit3();
     // void onExtraCredit4();
 
     //rain:
     void onRainToggled(bool checked);
     void onRainIntensityChanged(int value);
 
+    //fog:
+    void onValChangeFog(int newValue);
+    void onColorGradeChanged(int index);
 };

@@ -38,6 +38,18 @@ struct Settings {
     float glowHaloStrength = 0.0f;
     float glowHaloFalloff = 20.0f;
     float skyGlow = 0.03f;
+
+    //postprocessing:
+
+    //fog:
+    // bool perPixelFilter = false;
+    float fogDistance = 50;
+    int colorGradePreset = 0;
+    // bool kernelBasedFilter = false;
+    // bool extraCredit1 = false;
+    // bool extraCredit2 = false;
+    // bool extraCredit3 = false;
+    // bool extraCredit4 = false;
 };
 
 

@@ -54,6 +54,22 @@ add_executable(${PROJECT_NAME}
     src/texture.h src/texture.cpp
     src/camerapath.h src/camerapath.cpp
     src/featurecontrols.h
+
+    src/colorgrading/colorgrade.cpp
+    src/colorgrading/colorgrade.h
+    src/colorgrading/colorgradingeffect.cpp
+    src/colorgrading/colorgradingeffect.h
+
+    src/fog/fogeffect.cpp
+    src/fog/fogeffect.h
+
+    src/depthbuffer/scenedepthbuffer.cpp
+    src/depthbuffer/scenedepthbuffer.h
+
+    src/postprocess/postprocesseffect.cpp
+    src/postprocess/postprocesseffect.h
+    src/postprocess/postprocesspipeline.cpp
+    src/postprocess/postprocesspipeline.h
 )
 
 # GLM: this creates its library and allows you to `#include "glm/..."`
@@ -92,6 +108,13 @@ qt6_add_resources(${PROJECT_NAME} "Resources"
             resources/shaders/glow.frag
             resources/shaders/ray.frag
             resources/shaders/tex.vert
+
+            resources/shaders/postprocess/colorgrading.frag
+            resources/shaders/postprocess/copy.frag
+            resources/shaders/postprocess/depthview.frag
+            resources/shaders/postprocess/fog.frag
+            resources/shaders/postprocess/invert.frag
+            resources/shaders/postprocess/screen.vert
 
 
 )
