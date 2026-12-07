@@ -123,6 +123,11 @@ void Realtime::finish() {
         m_rockColorTextures[i] = m_rockHeightTextures[i] = 0;
     }
 
+    //finish for tree textures:
+    GLuint treeTextures[2] = { m_barkTexture, m_leafTexture };
+    glDeleteTextures(2, treeTextures);
+    m_barkTexture = m_leafTexture = 0;
+
     this->doneCurrent();
 }
 
@@ -194,6 +199,10 @@ void Realtime::initializeGL() {
 
     //call initialize rain function
     initializeRain();
+
+    //tree textures:
+    m_barkTexture = loadTexture(":/resources/textures/bark.png");
+    m_leafTexture = loadTexture(":/resources/textures/leaf.png");
 
     //bump mapping/gravestones:
     m_graveProgram = ShaderLoader::createShaderProgram(":/resources/shaders/grave.vert",
@@ -943,11 +952,17 @@ void Realtime::addTrees() {
     m_barkMaterial.cSpecular = glm::vec4(0.02f, 0.02f, 0.02f, 1.f);
     m_barkMaterial.shininess = 5.f;
 
+    m_barkMaterial.textureMap.isUsed = true;
+    m_barkMaterial.textureMap.filename = "bark";
+
     //defining appearance of leaves
     m_leafMaterial.cAmbient  = glm::vec4(0.08f, 0.05f, 0.02f, 1.f);
     m_leafMaterial.cDiffuse  = glm::vec4(0.30f, 0.20f, 0.07f, 1.f);
     m_leafMaterial.cSpecular = glm::vec4(0.f, 0.f, 0.f, 1.f);
     m_leafMaterial.shininess = 1.f;
+
+    m_leafMaterial.textureMap.isUsed = true;
+    m_leafMaterial.textureMap.filename = "leaf";
 
     //searching for placeholder cubes:
     std::vector<glm::mat4> anchors;
@@ -1136,6 +1151,11 @@ void Realtime::paintGL() {
 
     GLint shininessID = glGetUniformLocation(m_programID, "shininess");
 
+    //tree texture
+    GLint useTextureID = glGetUniformLocation(m_programID, "useTexture");
+    GLint shapeTextureID = glGetUniformLocation(m_programID, "shapeTexture");
+    glUniform1i(shapeTextureID, 0);
+
     //loop through all the shapes
     for (auto &shape : m_tessellatedShapes) {
         //send the shape's CTM to the GPU as a uniform
@@ -1161,9 +1181,21 @@ void Realtime::paintGL() {
 
         glUniform1f(shininessID, shape.material.shininess);
 
+        if (shape.material.textureMap.isUsed) {
+            glUniform1i(useTextureID, 1);
+            glActiveTexture(GL_TEXTURE0);
+            GLuint tex = (shape.material.textureMap.filename == "leaf") ? m_leafTexture : m_barkTexture;
+            glBindTexture(GL_TEXTURE_2D, tex);
+        } else {
+            glUniform1i(useTextureID, 0);
+        }
+
         //call glDrawArrays
         glDrawArrays(GL_TRIANGLES, shape.vertexOffset, shape.vertexCount);
     }
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
 
     //call draw graves function
     drawGraves();
