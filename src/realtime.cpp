@@ -653,6 +653,13 @@ void Realtime::paintGL() {
     m_dof.paint(proj, m_quad, m_finFB.colorTex(), m_sceneFB.depthTex(),
                 m_postInFB.self(), fboWidth, fboHeight);
 
+    // give the fog the time and camera so its patches drift through the world
+    FogSettings fogSettings = m_fogEffect.getSettings();
+    fogSettings.time = m_totalTime;
+    fogSettings.inverseView = glm::inverse(m_sceneCamera.getViewMatrix());
+    fogSettings.inverseProjection = glm::inverse(proj);
+    m_fogEffect.setSettings(fogSettings);
+
     // the post-process effects read DOF's color and the scene's depth
     FrameInfo frameInfo;
     frameInfo.depthTexture = m_sceneFB.depthTex();
