@@ -181,7 +181,6 @@ private:
     struct ShapeMesh { GLuint vao = 0, vbo = 0; int vertexCount = 0; };
     struct GraveInstance { glm::mat4 ctm; SceneMaterial material; };
 
-    // private:
     GLuint m_graveProgram = 0;
     GLuint m_stoneTexture = 0, m_stoneHeightTexture = 0;
     GLuint m_bigStoneTexture = 0, m_bigStoneHeightTexture = 0;
@@ -193,4 +192,8 @@ private:
     void   uploadGraveMesh(ShapeMesh &mesh, const std::vector<float> &vertices);
     glm::mat4 graveModelMatrix(int i) const;
     void   drawGraves();
+
+    //texturing trees:
+    GLuint m_barkTexture = 0;
+    GLuint m_leafTexture = 0;
 };

@@ -15,5 +15,5 @@ void main() {
     }
 
     //general transparency of 70%
-    fragColor = vec4(texel.rgb, texel.a * brightness * edgeFade * 0.7);
+    fragColor = vec4(texel.rgb, texel.a * brightness * edgeFade * 0.85);
 }

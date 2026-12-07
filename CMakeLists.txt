@@ -126,6 +126,9 @@ qt6_add_resources(${PROJECT_NAME} "Resources"
 
             resources/shaders/grave.frag
             resources/shaders/grave.vert
+
+            resources/textures/bark.png
+            resources/textures/leaf.png
 )
 
 # GLEW: this provides support for Windows (including 64-bit)
