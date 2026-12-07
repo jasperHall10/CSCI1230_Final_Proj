@@ -165,7 +165,9 @@ private:
 
 
     //variables for postprocessing:
-    SceneDepthBuffer m_sceneDepthBuffer;
+    // SceneDepthBuffer m_sceneDepthBuffer;
+
+    FrameBuffer m_postInFB;
     PostProcessPipeline m_postProcessPipeline;
     FogEffect m_fogEffect;
     PostProcessEffect m_depthViewEffect;

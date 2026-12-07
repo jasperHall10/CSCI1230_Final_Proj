@@ -64,7 +64,8 @@ void Realtime::finish() {
     m_colorGradingEffect.cleanup();
     m_depthViewEffect.cleanup();
     m_postProcessPipeline.cleanup();
-    m_sceneDepthBuffer.cleanup();
+
+    m_postInFB.destroy();
 
     this->doneCurrent();
 }
@@ -139,7 +140,6 @@ void Realtime::initializeGL() {
     initializeRain();
 
     //call glInit functions for dof and crepuscular
-    //IS THIS THE CORRECT ORDER???
     int fboWidth  = size().width()  * m_devicePixelRatio;
     int fboHeight = size().height() * m_devicePixelRatio;
 
@@ -150,11 +150,8 @@ void Realtime::initializeGL() {
     this->m_crepuscular.glInit();
     this->m_dof.glInit();
 
-    // int pixelWidth = size().width() * m_devicePixelRatio;
-    // int pixelHeight = size().height() * m_devicePixelRatio;
-
-    m_sceneDepthBuffer.initialize(fboWidth, fboHeight);
-    m_postProcessPipeline.initialize(fboHeight, fboHeight);
+    m_postInFB.create(fboWidth, fboHeight, GL_RGBA8, Depth::None);
+    m_postProcessPipeline.initialize(fboWidth, fboHeight);
 
     m_fogEffect.initialize(":/resources/shaders/postprocess/fog.frag");
     m_invertEffect.initialize(":/resources/shaders/postprocess/invert.frag");
@@ -533,14 +530,9 @@ std::vector<float> Realtime::updateVertexData(){
 
 void Realtime::paintGL() {
     // Students: anything requiring OpenGL calls every frame should be done here
-    //alexia buffer
     // remember where the final image should go
     GLint outputFramebuffer;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &outputFramebuffer);
-
-    // draw the scene into the depth buffer so effects can read its color and depth
-    m_sceneDepthBuffer.bind();
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     //crepuscular and dof things:
 
@@ -657,16 +649,20 @@ void Realtime::paintGL() {
     this->m_dof.paint(proj, this->m_quad, this->m_finFB.colorTex(), this->m_sceneFB.depthTex(),
                       boundFBO, fboWidth, fboHeight);
 
-    // run the post-processing effects, ending on the output
+    // DOF now writes into an offscreen buffer instead of the screen
+    m_dof.paint(proj, m_quad, m_finFB.colorTex(), m_sceneFB.depthTex(),
+                m_postInFB.self(), fboWidth, fboHeight);
+
+    // the post-process effects read DOF's color and the scene's depth
     FrameInfo frameInfo;
-    frameInfo.depthTexture = m_sceneDepthBuffer.getDepthTexture();
+    frameInfo.depthTexture = m_sceneFB.depthTex();
     frameInfo.nearPlane = settings.nearPlane;
     frameInfo.farPlane = settings.farPlane;
-    frameInfo.width = m_sceneDepthBuffer.getWidth();
-    frameInfo.height = m_sceneDepthBuffer.getHeight();
+    frameInfo.width = fboWidth;
+    frameInfo.height = fboHeight;
 
-    m_postProcessPipeline.run(m_sceneDepthBuffer.getColorTexture(), frameInfo,
-                              outputFramebuffer);
+    glViewport(0, 0, fboWidth, fboHeight);
+    m_postProcessPipeline.run(m_postInFB.colorTex(), frameInfo, outputFramebuffer);
 
     static auto last = std::chrono::steady_clock::now();
     static int frames = 0;
@@ -764,10 +760,10 @@ void Realtime::resizeGL(int w, int h) {
 
     this->m_sceneFB.create(w, h, GL_RGBA, Depth::Texture);
     this->m_finFB.create(w, h, GL_RGBA8, Depth::None);
+    m_postInFB.create(w, h, GL_RGBA8, Depth::None);
 
     this->m_crepuscular.resize(w, h);
 
-    m_sceneDepthBuffer.resize(w, h);
     m_postProcessPipeline.resize(w, h);
 }
 

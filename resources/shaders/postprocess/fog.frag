@@ -32,8 +32,19 @@ void main() {
 
     // in case nothing was drawn here (empty sky), it's just fog. This makes the
     // background match the fog color, so distant objects blend into it
-    if (depth >= 1.0) {
-        fragColor = vec4(fogColor, 1.0);
+    // if (depth >= 1.0) {
+    //     fragColor = vec4(fogColor, 1.0);
+    //     return;
+    // }
+
+    if (depth >= 0.999999) {
+        // Estimate how bright the sky pixel is (moon + glow are bright, night sky is dark)
+        float brightness = max(inputColor.r, max(inputColor.g, inputColor.b));
+        float moonMask = smoothstep(0.25, 0.75, brightness); // tune thresholds to your moon's brightness
+
+        // Sky fades into fogColor, while the moon punches through
+        vec3 skyWithFog = mix(fogColor, inputColor.rgb, moonMask);
+        fragColor = vec4(skyWithFog, 1.0);
         return;
     }
 
