@@ -52,6 +52,7 @@ struct Settings {
     // bool extraCredit4 = false;
     bool bumpEnabled = true;
     float graveBumpDepth = 0.115f;     // gravestone bump depth in world units
+    float barkBumpDepth  = 0.03f;      // tree bark bump depth in world units
 
     //path stones: tuned values, no longer exposed in the sidebar
     bool  stonesEnabled     = true;

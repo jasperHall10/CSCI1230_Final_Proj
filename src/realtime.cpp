@@ -1153,6 +1153,8 @@ void Realtime::paintGL() {
 
     //tree texture
     GLint useTextureID = glGetUniformLocation(m_programID, "useTexture");
+    GLint useBumpID = glGetUniformLocation(m_programID, "useBump");
+    glUniform1f(glGetUniformLocation(m_programID, "bumpDepth"), settings.barkBumpDepth);
     GLint shapeTextureID = glGetUniformLocation(m_programID, "shapeTexture");
     glUniform1i(shapeTextureID, 0);
 
@@ -1184,10 +1186,14 @@ void Realtime::paintGL() {
         if (shape.material.textureMap.isUsed) {
             glUniform1i(useTextureID, 1);
             glActiveTexture(GL_TEXTURE0);
-            GLuint tex = (shape.material.textureMap.filename == "leaf") ? m_leafTexture : m_barkTexture;
+            bool isLeaf = shape.material.textureMap.filename == "leaf";
+            GLuint tex = isLeaf ? m_leafTexture : m_barkTexture;
             glBindTexture(GL_TEXTURE_2D, tex);
+            // bark.png is a height map, so the bark gets bumps from it too
+            glUniform1i(useBumpID, (!isLeaf && settings.bumpEnabled) ? 1 : 0);
         } else {
             glUniform1i(useTextureID, 0);
+            glUniform1i(useBumpID, 0);
         }
 
         //call glDrawArrays

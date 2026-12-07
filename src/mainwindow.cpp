@@ -364,6 +364,7 @@ void MainWindow::initialize() {
         realtime->settingsChanged();
     });
     addFloatSlider(vLayout, "Gravestone Bump Depth:", &settings.graveBumpDepth, 0.f, 0.3f, 0.005f, 3);
+    addFloatSlider(vLayout, "Bark Bump Depth:",       &settings.barkBumpDepth,  0.f, 0.2f, 0.005f, 3);
 
     //path stones:
     QLabel *stones_label = new QLabel();

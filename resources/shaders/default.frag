@@ -33,6 +33,11 @@ in vec3 localPos;
 uniform sampler2D shapeTexture;
 uniform bool useTexture;
 
+//bark bump mapping: shapeTexture (bark.png) is a grayscale height map, so the
+//same texture drives the bumps. depth is in world units, like grave.frag
+uniform bool useBump;
+uniform float bumpDepth;
+
 //uniforms for lights
 struct CustomSceneLightData {
     int type; // 0 = point, 1 = directional, 2 = spot
@@ -60,10 +65,62 @@ vec2 computeCylindricalUV(vec3 p) {
     return vec2(u, v);
 }
 
+// derivative of the cylinder UV with the u seam (atan wrap 1 -> 0) removed,
+// otherwise pixels on the seam see a jump of 1 and get a garbage tangent
+vec2 seamlessUVDerivative(vec2 d) {
+    d.x -= round(d.x);
+    return d;
+}
+
+// tilts the normal by the slope of the bark height map, measured across this
+// pixel's footprint so it survives mipmapping at a distance
+vec3 bumpedNormal(vec3 normal, vec3 position, vec2 uv) {
+    vec2 duvdx = seamlessUVDerivative(dFdx(uv));
+    vec2 duvdy = seamlessUVDerivative(dFdy(uv));
+
+    vec2 texel = 1.0 / vec2(textureSize(shapeTexture, 0));
+    vec2 sampleStep = max(abs(duvdx) + abs(duvdy), texel);
+
+    float hLeft  = texture(shapeTexture, uv - vec2(sampleStep.x, 0.0)).r;
+    float hRight = texture(shapeTexture, uv + vec2(sampleStep.x, 0.0)).r;
+    float hDown  = texture(shapeTexture, uv - vec2(0.0, sampleStep.y)).r;
+    float hUp    = texture(shapeTexture, uv + vec2(0.0, sampleStep.y)).r;
+    float dU = (hRight - hLeft) / (2.0 * sampleStep.x);
+    float dV = (hUp - hDown) / (2.0 * sampleStep.y);
+
+    // world-space directions (and lengths) of one unit of U and V
+    vec3 dpdx = dFdx(position);
+    vec3 dpdy = dFdy(position);
+    float det = duvdx.x * duvdy.y - duvdx.y * duvdy.x;
+    if (abs(det) < 1e-12) {
+        return normal;
+    }
+    vec3 tangent   = (dpdx * duvdy.y - dpdy * duvdx.y) / det;
+    vec3 bitangent = (dpdy * duvdx.x - dpdx * duvdy.x) / det;
+
+    vec3 T = tangent - normal * dot(normal, tangent);
+    vec3 B = bitangent - normal * dot(normal, bitangent);
+    float lenT = length(T);
+    float lenB = length(B);
+    if (lenT < 1e-6 || lenB < 1e-6) {
+        return normal;
+    }
+
+    // height-map slope per UV -> height per world unit, times the bump depth
+    return normalize(normal - bumpDepth * (dU / lenT) * (T / lenT)
+                            - bumpDepth * (dV / lenB) * (B / lenB));
+}
+
 void main() {
     // Resolve ambient and diffuse colors at the top of main()
     vec3 ambientColor = vec3(materialAmbientRed, materialAmbientGreen, materialAmbientBlue);
     vec3 diffuseColor = vec3(materialDiffuseRed, materialDiffuseGreen, materialDiffuseBlue);
+
+    // surface normal, bumped for bark
+    vec3 surfaceNormal = normalize(worldSpaceNormal);
+    if (useTexture && useBump) {
+        surfaceNormal = bumpedNormal(surfaceNormal, worldSpacePosition, computeCylindricalUV(localPos));
+    }
 
     if (useTexture) {
             vec3 texColor = texture(shapeTexture, computeCylindricalUV(localPos)).rgb;
@@ -119,7 +176,7 @@ void main() {
             lightColor = lights[i].color;
         }
 
-        vec3 normalizedWorlNormal = normalize(worldSpaceNormal);
+        vec3 normalizedWorlNormal = surfaceNormal;
 
         //Use diffuseColor instead of materialDiffuseRed/Green/Blue
         float nDotL = max(dot(normalizedWorlNormal, Li), 0.0);
