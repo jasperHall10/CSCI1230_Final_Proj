@@ -7,11 +7,50 @@
 #include <QSettings>
 #include <QLabel>
 #include <QGroupBox>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QWheelEvent>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
+#include <QComboBox>
+#include <QTimer>
+#include <QVariant>
+#include <algorithm>
 #include <iostream>
 #include <QColorDialog>
 
 #include <chrono>
 
+
+namespace {
+// where "Save as Defaults" keeps slider values (Windows: registry under HKCU\Software)
+const char *kSettingsOrg = "CS1230";
+const char *kSettingsApp = "MoonlitForest";
+
+// Sends wheel events on an unfocused slider/spin box/combo box to the sidebar's
+// scroll bar, so scrolling the panel doesn't change settings by accident.
+// Click a control first to scroll its value with the wheel.
+class SidebarWheelFilter : public QObject {
+public:
+    SidebarWheelFilter(QScrollBar *scrollBar, QObject *parent)
+        : QObject(parent), m_scrollBar(scrollBar) {}
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::Wheel) {
+            QWidget *widget = qobject_cast<QWidget *>(watched);
+            if (widget && !widget->hasFocus()) {
+                QCoreApplication::sendEvent(m_scrollBar, event);
+                return true;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QScrollBar *m_scrollBar;
+};
+}
 
 void MainWindow::initialize() {
     realtime = new Realtime;
@@ -37,7 +76,16 @@ void MainWindow::initialize() {
     vLayout->setContentsMargins(2, 2, 2, 2);
     vLayout->setSpacing(2);
 
-    hLayout->addWidget(sidePanel);
+    // the sidebar scrolls when it's taller than the window
+    QScrollArea *sideScroll = new QScrollArea();
+    sideScroll->setWidget(sidePanel);
+    sideScroll->setWidgetResizable(true);
+    sideScroll->setFrameShape(QFrame::NoFrame);
+    sideScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    sideScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    sideScroll->setFixedWidth(sidePanel->width() + sideScroll->verticalScrollBar()->sizeHint().width() + 2);
+
+    hLayout->addWidget(sideScroll);
     hLayout->addWidget(aspectRatioWidget, 1);
     this->setLayout(hLayout);
 
@@ -315,6 +363,22 @@ void MainWindow::initialize() {
         settings.bumpEnabled = on;
         realtime->settingsChanged();
     });
+    addFloatSlider(vLayout, "Gravestone Bump Depth:", &settings.graveBumpDepth, 0.f, 0.3f, 0.005f, 3);
+
+    //path stones:
+    QLabel *stones_label = new QLabel();
+    stones_label->setText("Path Stones");
+    stones_label->setFont(font);
+    vLayout->addWidget(stones_label);
+
+    QCheckBox *stonesToggle = new QCheckBox("Show path stones");
+    stonesToggle->setChecked(settings.stonesEnabled);
+    vLayout->addWidget(stonesToggle);
+    connect(stonesToggle, &QCheckBox::toggled, this, [this](bool on) {
+        settings.stonesEnabled = on;
+        realtime->settingsChanged();
+    });
+    // stone and ground tuning lives in settings.h (path stones / textured ground)
 
     // moonColorRow->addWidget(new QLabel("Moon Color:"));
     // moonColorButton = new QPushButton();
@@ -326,11 +390,45 @@ void MainWindow::initialize() {
     // updateMoonSwatch();
 
 
+    // save / restore slider defaults, pinned at the top of the sidebar
+    QWidget *defaultsRow = new QWidget();
+    QHBoxLayout *defaultsLayout = new QHBoxLayout(defaultsRow);
+    defaultsLayout->setContentsMargins(0, 0, 0, 4);
+    defaultsLayout->setSpacing(4);
+    QPushButton *saveDefaultsButton = new QPushButton("Save as Defaults");
+    saveDefaultsButton->setToolTip("Remember every slider's current value for the next launch");
+    QPushButton *restoreDefaultsButton = new QPushButton("Restore Built-in");
+    restoreDefaultsButton->setToolTip("Forget saved values and go back to the settings.h defaults");
+    defaultsLayout->addWidget(saveDefaultsButton);
+    defaultsLayout->addWidget(restoreDefaultsButton);
+    vLayout->insertWidget(0, defaultsRow);
+
+    connect(saveDefaultsButton, &QPushButton::clicked, this, [this, saveDefaultsButton]() {
+        saveSliderDefaults();
+        saveDefaultsButton->setText("Saved!");
+        QTimer::singleShot(1200, saveDefaultsButton, [saveDefaultsButton]() {
+            saveDefaultsButton->setText("Save as Defaults");
+        });
+    });
+    connect(restoreDefaultsButton, &QPushButton::clicked, this, [this]() {
+        restoreBuiltInDefaults();
+    });
+
+    // wheel over an unfocused control scrolls the sidebar instead of changing it
+    SidebarWheelFilter *wheelFilter = new SidebarWheelFilter(sideScroll->verticalScrollBar(), this);
+    for (QWidget *child : sidePanel->findChildren<QWidget *>()) {
+        if (qobject_cast<QAbstractSlider *>(child) || qobject_cast<QAbstractSpinBox *>(child) ||
+            qobject_cast<QComboBox *>(child)) {
+            child->setFocusPolicy(Qt::StrongFocus);
+            child->installEventFilter(wheelFilter);
+        }
+    }
+
     connectUIElements();
 
     // Set default values of 5 for tesselation parameters
-    settings.shapeParameter1 = 25;
-    settings.shapeParameter2 = 25;
+    settings.shapeParameter1 = 5;
+    settings.shapeParameter2 = 5;
 
     // Set default values for near and far planes
     settings.nearPlane = 0.1f;
@@ -345,6 +443,15 @@ void MainWindow::initialize() {
 
 void MainWindow::addFloatSlider(QBoxLayout *layout, const QString &name, float *target,
                                 float min, float max, float step, int decimals) {
+    // a value saved with "Save as Defaults" replaces the settings.h value
+    QString key = QString(name).remove(':').trimmed();
+    const float builtInDefault = *target;
+    QSettings store(kSettingsOrg, kSettingsApp);
+    QVariant saved = store.value("sliders/" + key);
+    if (saved.isValid()) {
+        *target = std::clamp(saved.toFloat(), min, max);
+    }
+
     QLabel *label = new QLabel(name);
     QGroupBox *box = new QGroupBox();
     QHBoxLayout *row = new QHBoxLayout();
@@ -364,10 +471,11 @@ void MainWindow::addFloatSlider(QBoxLayout *layout, const QString &name, float *
     spin->setSingleStep(step);
     spin->setValue(*target);
 
-    // Reset restores the value this setting had when the UI was built.
-    const float defaultValue = *target;
+    // Reset goes back to the current default (saved or built-in); shared so
+    // "Save as Defaults" can update it later
+    auto defaultValue = std::make_shared<float>(*target);
     QPushButton *reset = new QPushButton("Reset");
-    reset->setToolTip(QString("Reset to %1").arg(defaultValue, 0, 'f', decimals));
+    reset->setToolTip(QString("Reset to %1").arg(*defaultValue, 0, 'f', decimals));
     reset->setFixedWidth(42);
     reset->setStyleSheet("QPushButton { font-size: 10px; padding: 1px 4px; min-height: 16px; }");
 
@@ -394,8 +502,38 @@ void MainWindow::addFloatSlider(QBoxLayout *layout, const QString &name, float *
             });
     // Setting the spin box fires its handler above, which syncs the slider and settings.
     connect(reset, &QPushButton::clicked, this, [=]() {
-        spin->setValue(defaultValue);
+        spin->setValue(*defaultValue);
     });
+
+    m_floatSliders.push_back({key, target, builtInDefault, defaultValue, spin, reset, decimals});
+}
+
+/**
+ * @brief Stores every slider's current value so it's loaded on the next launch,
+ * and makes it what each Reset button goes back to.
+ */
+void MainWindow::saveSliderDefaults() {
+    QSettings store(kSettingsOrg, kSettingsApp);
+    for (FloatSliderEntry &entry : m_floatSliders) {
+        store.setValue("sliders/" + entry.key, *entry.target);
+        *entry.resetValue = *entry.target;
+        entry.reset->setToolTip(QString("Reset to %1").arg(*entry.target, 0, 'f', entry.decimals));
+    }
+    store.sync();
+}
+
+/**
+ * @brief Forgets saved defaults and puts every slider back to its settings.h value.
+ */
+void MainWindow::restoreBuiltInDefaults() {
+    QSettings store(kSettingsOrg, kSettingsApp);
+    store.remove("sliders");
+    store.sync();
+    for (FloatSliderEntry &entry : m_floatSliders) {
+        *entry.resetValue = entry.builtInDefault;
+        entry.reset->setToolTip(QString("Reset to %1").arg(entry.builtInDefault, 0, 'f', entry.decimals));
+        entry.spin->setValue(entry.builtInDefault);   // updates the slider, setting and scene
+    }
 }
 
 void MainWindow::finish() {

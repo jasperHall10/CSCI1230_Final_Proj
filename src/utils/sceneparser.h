@@ -3,7 +3,7 @@
 #include "scenedata.h"
 #include <vector>
 #include <string>
-
+#include <memory>
 #include "shapes/shape.h"
 
 

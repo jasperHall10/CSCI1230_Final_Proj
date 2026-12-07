@@ -4,6 +4,7 @@
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <iostream>
+#include <algorithm>
 #include "settings.h"
 
 #include "utils/scenedata.h"
@@ -97,6 +98,29 @@ void Realtime::finish() {
             m_graveMeshes[i].vao = 0;
         }
         m_graveMeshes[i].vertexCount = 0;
+    }
+
+    // path stone meshes, instance buffers and rock textures
+    for (auto &row : m_stoneBatches) {
+        for (StoneBatch &batch : row) {
+            glDeleteBuffers(1, &batch.instanceVbo);
+            glDeleteVertexArrays(1, &batch.vao);
+            batch = StoneBatch{};
+        }
+    }
+    glDeleteBuffers(kStoneShapeCount, m_stoneMeshVbo);
+    glDeleteTextures(kRockTextureCount, m_rockColorTextures);
+    glDeleteTextures(kRockTextureCount, m_rockHeightTextures);
+    glDeleteVertexArrays(1, &m_groundVao);
+    glDeleteTextures(1, &m_groundColorTexture);
+    glDeleteTextures(1, &m_groundHeightTexture);
+    m_groundVao = m_groundColorTexture = m_groundHeightTexture = 0;
+    for (int i = 0; i < kStoneShapeCount; ++i) {
+        m_stoneMeshVbo[i] = 0;
+        m_stoneMeshVertexCount[i] = 0;
+    }
+    for (int i = 0; i < kRockTextureCount; ++i) {
+        m_rockColorTextures[i] = m_rockHeightTextures[i] = 0;
     }
 
     this->doneCurrent();
@@ -194,6 +218,10 @@ void Realtime::initializeGL() {
     this->m_finFB.create(fboWidth, fboHeight, GL_RGBA8, Depth::None);
 
     this->m_quad.glInit();
+
+    // rock meshes for the path stones (instances are generated per scene)
+    initStoneMeshes();
+
     this->m_crepuscular.glInit();
     this->m_dof.glInit();
 
@@ -255,6 +283,422 @@ void Realtime::uploadGraveMesh(ShapeMesh &mesh, const std::vector<float> &v) {
 
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+// ================== Path stones
+
+// per-instance data for the stone batches: model matrix (attribs 3-6), tint (attrib 7),
+// texture offset (attrib 8)
+namespace {
+constexpr int kStoneInstanceFloats = 16 + 3 + 2;
+}
+
+/**
+ * @brief Loads the rock textures, builds the two low-poly rock meshes (rounded
+ * and cut), and makes one instanced VAO per (texture, shape) that shares those
+ * meshes. The per-instance buffers are filled later by generateStones().
+ */
+void Realtime::initStoneMeshes() {
+    // ambientCG Rock030/Rock034 (CC0), resized to 512px
+    const char *rockNames[kRockTextureCount] = {"rock030", "rock034"};
+    for (int t = 0; t < kRockTextureCount; ++t) {
+        QString base = QString(":/resources/textures/%1_").arg(rockNames[t]);
+        m_rockColorTextures[t]  = loadTexture(base + "color.png");
+        m_rockHeightTextures[t] = loadTexture(base + "height.png");
+    }
+
+    // ambientCG Ground048 (CC0) forest soil for the ground
+    m_groundColorTexture  = loadTexture(":/resources/textures/ground048_color.png");
+    m_groundHeightTexture = loadTexture(":/resources/textures/ground048_height.png");
+
+    glGenBuffers(kStoneShapeCount, m_stoneMeshVbo);
+
+    // rounded stones: sphere, rebuilt when the "Stone Roundness" slider moves
+    buildRoundedStoneMesh();
+
+    // cut stones (and the ground): a plain cube
+    Cube cube;
+    std::vector<float> cubeData = cube.getVertexData(1, 1);
+    m_stoneMeshVertexCount[1] = cubeData.size() / 6;
+    glBindBuffer(GL_ARRAY_BUFFER, m_stoneMeshVbo[1]);
+    glBufferData(GL_ARRAY_BUFFER, cubeData.size() * sizeof(float), cubeData.data(), GL_STATIC_DRAW);
+
+    // ground VAO: the cube mesh without instance attributes
+    glGenVertexArrays(1, &m_groundVao);
+    glBindVertexArray(m_groundVao);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+                          reinterpret_cast<void*>(3 * sizeof(float)));
+    glBindVertexArray(0);
+
+    GLsizei stride = kStoneInstanceFloats * sizeof(float);
+    for (int t = 0; t < kRockTextureCount; ++t) {
+        for (int s = 0; s < kStoneShapeCount; ++s) {
+            StoneBatch &batch = m_stoneBatches[t][s];
+            glGenVertexArrays(1, &batch.vao);
+            glBindVertexArray(batch.vao);
+
+            // shared mesh: position (0) + normal (1). grave.vert's uv (2) stays disabled
+            glBindBuffer(GL_ARRAY_BUFFER, m_stoneMeshVbo[s]);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+            glEnableVertexAttribArray(1);
+            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+                                  reinterpret_cast<void*>(3 * sizeof(float)));
+
+            // instances: a mat4 takes four vec4 attribute slots, advancing once per stone
+            glGenBuffers(1, &batch.instanceVbo);
+            glBindBuffer(GL_ARRAY_BUFFER, batch.instanceVbo);
+            for (int col = 0; col < 4; ++col) {
+                glEnableVertexAttribArray(3 + col);
+                glVertexAttribPointer(3 + col, 4, GL_FLOAT, GL_FALSE, stride,
+                                      reinterpret_cast<void*>(col * 4 * sizeof(float)));
+                glVertexAttribDivisor(3 + col, 1);
+            }
+            glEnableVertexAttribArray(7);
+            glVertexAttribPointer(7, 3, GL_FLOAT, GL_FALSE, stride,
+                                  reinterpret_cast<void*>(16 * sizeof(float)));
+            glVertexAttribDivisor(7, 1);
+            glEnableVertexAttribArray(8);
+            glVertexAttribPointer(8, 2, GL_FLOAT, GL_FALSE, stride,
+                                  reinterpret_cast<void*>(19 * sizeof(float)));
+            glVertexAttribDivisor(8, 1);
+        }
+    }
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+/**
+ * @brief (Re)uploads the rounded-stone sphere at the "Stone Roundness" detail.
+ * The VAOs keep pointing at the same buffer, so only its contents change.
+ */
+void Realtime::buildRoundedStoneMesh() {
+    int rows = std::clamp(int(std::round(settings.stoneRoundness)), 3, 60);
+    Sphere sphere;
+    // wedges a bit higher than rows keeps the default (5 rows -> 5x7) as before
+    std::vector<float> data = sphere.getVertexData(rows, rows + 2);
+    m_stoneMeshVertexCount[0] = data.size() / 6;
+    glBindBuffer(GL_ARRAY_BUFFER, m_stoneMeshVbo[0]);
+    glBufferData(GL_ARRAY_BUFFER, data.size() * sizeof(float), data.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    m_stoneRoundnessBuilt = rows;
+}
+
+int Realtime::totalStoneCount() const {
+    int total = 0;
+    for (const auto &row : m_stoneBatches) {
+        for (const StoneBatch &batch : row) {
+            total += batch.instanceCount;
+        }
+    }
+    return total;
+}
+
+/**
+ * @brief Pulls the "Path" marker cube (shininess 778) out of the scene. It isn't
+ * drawn; its transform says where the path runs and how long it is.
+ */
+void Realtime::extractPathMarker() {
+    m_hasPathMarker = false;
+    m_groundCtms.clear();
+    std::vector<RenderShapeData> remainingShapes;
+
+    for (RenderShapeData &shape : m_metaData.shapes) {
+        float shininess = shape.primitive.material.shininess;
+        if (std::fabs(shininess - kPathMarkerShininess) < 0.5f) {
+            m_pathMarkerCtm = shape.ctm;
+            m_hasPathMarker = true;
+        } else if (m_groundVao != 0 && std::fabs(shininess - kGroundMarkerShininess) < 0.5f) {
+            // ground (shininess 779): drawn textured by drawGround()
+            m_groundCtms.push_back(shape.ctm);
+        } else {
+            remainingShapes.push_back(std::move(shape));
+        }
+    }
+    m_metaData.shapes = std::move(remainingShapes);
+}
+
+/**
+ * @brief Lays rocks out as a deliberate stone path. It walks along a center line
+ * (the camera's spline, plus the rest of the path past both ends) and drops a
+ * "row" of 2-3 large, flat stones across the path at regular steps, with a few
+ * smaller stones scattered just outside the edges. Past the spline's ends the
+ * rows thin out until the path fades away. Fixed seed, so the layout is the
+ * same every run.
+ */
+void Realtime::generateStones() {
+    std::vector<float> instances[kRockTextureCount][kStoneShapeCount];
+
+    // how often each rock texture is picked (sidebar "Rock Mix" sliders)
+    const float textureWeights[kRockTextureCount] = {
+        settings.stoneMixBrownGray, settings.stoneMixLightMossy};
+    float weightTotal = 0.f;
+    for (float w : textureWeights) weightTotal += std::max(w, 0.f);
+
+    if (m_hasPathMarker) {
+        std::mt19937 rng(unsigned(std::round(settings.stoneSeed)));
+        std::uniform_real_distribution<float> uni(0.f, 1.f);
+        std::normal_distribution<float> gauss(0.f, 1.f);
+        // separate generator for texture offsets, so they don't change the layout
+        std::mt19937 uvRng(unsigned(std::round(settings.stoneSeed)) ^ 0x9e3779b9u);
+        const glm::vec3 up(0.f, 1.f, 0.f);
+
+        // ---- tuning ----
+        // ---- tuning: all from the "Path Stones" sidebar section ----
+        const float rowSpacing    = std::max(settings.stoneRowSpacing, 0.05f);
+        const float laneSpacing   = settings.stonePathWidth;
+        const float sizeScale     = settings.stoneSize;
+        const float coreSizeMin   = 0.24f * sizeScale;   // path stones
+        const float coreSizeRange = 0.12f * sizeScale;
+        const float edgeChance    = settings.stoneEdgeAmount;
+        const float messy         = settings.stoneMessiness;
+
+        // path direction = the marker's longer horizontal side
+        glm::vec3 center = glm::vec3(m_pathMarkerCtm[3]);
+        glm::vec3 sideX  = glm::vec3(m_pathMarkerCtm[0]);
+        glm::vec3 sideZ  = glm::vec3(m_pathMarkerCtm[2]);
+        glm::vec3 axis   = glm::length(sideZ) >= glm::length(sideX) ? sideZ : sideX;
+        float halfLength = 0.5f * glm::length(axis);
+        axis = glm::normalize(glm::vec3(axis.x, 0.f, axis.z));
+        float groundY = center.y - 0.5f * glm::length(glm::vec3(m_pathMarkerCtm[1]));
+
+        auto flat = [&](glm::vec3 p) { return glm::vec3(p.x, groundY, p.z); };
+        auto along = [&](glm::vec3 p) { return glm::dot(p - center, axis); };
+
+        // walk the spline in the direction of increasing `along`
+        bool reversed = along(m_cameraPath.getPosition(0.f)) > along(m_cameraPath.getPosition(1.f));
+        auto splineAt = [&](float k) { return flat(m_cameraPath.getPosition(reversed ? 1.f - k : k)); };
+
+        glm::vec3 splineStart = splineAt(0.f), splineEnd = splineAt(1.f);
+        float sLo = along(splineStart), sHi = along(splineEnd);
+        float tailLo = std::max(sLo + halfLength, 0.f);   // path length before the spline
+        float tailHi = std::max(halfLength - sHi, 0.f);   // path length after it
+
+        // a point `d` past one end of the spline: straight along the path, easing
+        // from the spline's sideways position back onto the path's center line
+        auto tailPoint = [&](bool before, float d) {
+            glm::vec3 endPoint = before ? splineStart : splineEnd;
+            float s = before ? sLo - d : sHi + d;
+            glm::vec3 endOnAxis = flat(center + axis * along(endPoint));
+            glm::vec3 drift = (endPoint - endOnAxis) * (1.f - glm::smoothstep(0.f, 5.f, d));
+            return flat(center + axis * s) + drift;
+        };
+        auto taper = [](float d, float length) {
+            return length > 0.f ? std::pow(1.f - d / length, 1.5f) : 0.f;
+        };
+
+        // the center line as a polyline, with how dense the path is at each point
+        struct LinePoint { glm::vec3 p; float density; };
+        std::vector<LinePoint> line;
+        const float tailStep = 0.1f;
+        for (float d = tailLo; d > 0.f; d -= tailStep) {
+            line.push_back({tailPoint(true, d), taper(d, tailLo)});
+        }
+        const int splineSamples = 400;
+        for (int i = 0; i <= splineSamples; ++i) {
+            line.push_back({splineAt(float(i) / splineSamples), 1.f});
+        }
+        for (float d = tailStep; d <= tailHi; d += tailStep) {
+            line.push_back({tailPoint(false, d), taper(d, tailHi)});
+        }
+
+        // placed stones (x, z, radius) so rocks don't sit inside each other
+        std::vector<glm::vec3> placed;
+
+        auto placeStone = [&](glm::vec3 pos, glm::vec3 tangent, float size, bool pathStone) -> bool {
+            bool rounded = uni(rng) < settings.stoneRoundedShare;
+            // wide and flat: stones you could step on
+            glm::vec3 scale = rounded
+                ? glm::vec3(size * (0.9f + 0.35f * uni(rng)), size * (0.2f + 0.1f * uni(rng)), size * (0.75f + 0.3f * uni(rng)))
+                : glm::vec3(size * (0.85f + 0.35f * uni(rng)), size * (0.12f + 0.08f * uni(rng)), size * (0.7f + 0.3f * uni(rng)));
+            scale.y *= settings.stoneHeight;
+
+            float radius = 0.5f * std::max(scale.x, scale.z);
+            for (const glm::vec3 &other : placed) {
+                float dx = other.x - pos.x, dz = other.y - pos.z;
+                float minDist = 0.85f * (radius + other.z);
+                if (dx * dx + dz * dz < minDist * minDist) {
+                    return false;
+                }
+            }
+            placed.push_back(glm::vec3(pos.x, pos.z, radius));
+
+            // path stones roughly line up with the path; edge stones point anywhere
+            float yaw = pathStone ? std::atan2(tangent.x, tangent.z) + gauss(rng) * 0.3f * messy
+                                  : uni(rng) * 6.2831853f;
+            float tiltAngle = gauss(rng) * 0.04f * messy;
+            float tiltDir = uni(rng) * 6.2831853f;
+            glm::vec3 tiltAxis(std::cos(tiltDir), 0.f, std::sin(tiltDir));
+            float buried = glm::min(settings.stoneSink + 0.15f * uni(rng), 0.95f);
+            pos.y = groundY + scale.y * (0.5f - buried);
+
+            glm::mat4 model = glm::translate(glm::mat4(1.f), pos) *
+                              glm::rotate(glm::mat4(1.f), tiltAngle, tiltAxis) *
+                              glm::rotate(glm::mat4(1.f), yaw, up) *
+                              glm::scale(glm::mat4(1.f), scale);
+
+            // brightness variation with a slight warm/cool shift (the textures
+            // carry the real color now, so this is subtler than before)
+            float gray = 0.8f + 0.3f * uni(rng);
+            float warm = gauss(rng) * 0.03f;
+            glm::vec3 tint(gray + warm, gray, gray - warm);
+
+            // pick a rock texture by weight (all zero = first texture)
+            int texture = 0;
+            float pick = uni(uvRng) * weightTotal;
+            for (int t = 0; t < kRockTextureCount; ++t) {
+                float w = std::max(textureWeights[t], 0.f);
+                if (w > 0.f && pick < w) {
+                    texture = t;
+                    break;
+                }
+                pick -= w;
+            }
+
+            std::vector<float> &out = instances[texture][rounded ? 0 : 1];
+            const float *m = &model[0][0];
+            out.insert(out.end(), m, m + 16);
+            out.insert(out.end(), {tint.x, tint.y, tint.z});
+            // each stone samples a different part of the (repeating) texture
+            out.insert(out.end(), {uni(uvRng), uni(uvRng)});
+            return true;
+        };
+
+        // one row across the path: 2 or 3 big stones, plus small stones at the edges
+        auto placeRow = [&](glm::vec3 p, glm::vec3 tangent, float density) {
+            glm::vec3 side = glm::normalize(glm::cross(up, tangent));
+
+            int lanes = uni(rng) < 0.5f ? 2 : 3;
+            for (int k = 0; k < lanes; ++k) {
+                if (uni(rng) > density) continue;    // tails thin out
+                float lane = (float(k) - 0.5f * float(lanes - 1)) * laneSpacing;
+                glm::vec3 pos = p + side * (lane + gauss(rng) * 0.07f * messy) + tangent * (gauss(rng) * 0.06f * messy);
+                placeStone(pos, tangent, coreSizeMin + coreSizeRange * uni(rng), true);
+            }
+
+            float pathHalfWidth = 0.5f * float(lanes) * laneSpacing;
+            for (int s = -1; s <= 1; s += 2) {
+                if (uni(rng) > edgeChance * density) continue;
+                float offset = s * (pathHalfWidth + 0.1f + std::fabs(gauss(rng)) * 0.45f);
+                placeStone(p + side * offset, tangent, (0.08f + 0.1f * uni(rng)) * sizeScale, false);
+            }
+        };
+
+        // walk the line by distance, dropping a row every ~rowSpacing
+        float travelled = 0.f;
+        float nextRow = 0.f;
+        for (size_t i = 1; i < line.size(); ++i) {
+            glm::vec3 seg = line[i].p - line[i - 1].p;
+            float len = glm::length(seg);
+            if (len < 1e-5f) continue;
+            glm::vec3 tangent = seg / len;
+            while (nextRow <= travelled + len) {
+                float f = (nextRow - travelled) / len;
+                glm::vec3 p = glm::mix(line[i - 1].p, line[i].p, f);
+                float density = glm::mix(line[i - 1].density, line[i].density, f);
+                placeRow(p, tangent, density);
+                nextRow += rowSpacing * (0.85f + 0.3f * uni(rng));
+            }
+            travelled += len;
+        }
+    }
+
+    m_prevStoneParams = stoneLayoutParams();
+
+    for (int t = 0; t < kRockTextureCount; ++t) {
+        for (int s = 0; s < kStoneShapeCount; ++s) {
+            StoneBatch &batch = m_stoneBatches[t][s];
+            const std::vector<float> &data = instances[t][s];
+            batch.instanceCount = data.size() / kStoneInstanceFloats;
+            glBindBuffer(GL_ARRAY_BUFFER, batch.instanceVbo);
+            glBufferData(GL_ARRAY_BUFFER, data.size() * sizeof(float), data.data(), GL_STATIC_DRAW);
+        }
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+/**
+ * @brief The settings that change where/how stones are laid out (not bump or
+ * visibility), so settingsChanged() only re-lays stones when one of these moves.
+ */
+std::vector<float> Realtime::stoneLayoutParams() const {
+    return {settings.stoneSize, settings.stoneHeight, settings.stoneSink,
+            settings.stoneRowSpacing, settings.stonePathWidth, settings.stoneEdgeAmount,
+            settings.stoneRoundedShare, settings.stoneMessiness, settings.stoneSeed,
+            settings.stoneMixBrownGray, settings.stoneMixLightMossy};
+}
+
+/**
+ * @brief Draws the ground cube(s) with the soil texture and bump mapping.
+ * Called from drawGraves() while the grave shader is bound and lit.
+ */
+void Realtime::drawGround(const std::function<GLint(const std::string &)> &loc) {
+    if (m_groundCtms.empty()) return;
+
+    glUniform1i(loc("useInstancing"), 0);
+    glUniform1i(loc("useObjUV"), 0);           // box-projected UVs from getStoneUV()
+    glUniform1f(loc("uvTilesPerUnit"), settings.groundTiling);
+    glUniform1f(loc("bumpStrength"), settings.groundBumpDepth);
+    float b = settings.groundBrightness;
+    glUniform3f(loc("baseTint"), b, b, b);
+
+    glUniform3f(loc("cAmbient"),  0.3f, 0.3f, 0.3f);
+    glUniform3f(loc("cDiffuse"),  0.35f, 0.35f, 0.35f);
+    glUniform3f(loc("cSpecular"), 0.f, 0.f, 0.f);
+    glUniform1f(loc("shininess"), 1.f);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_groundColorTexture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, m_groundHeightTexture);
+
+    glBindVertexArray(m_groundVao);
+    for (const glm::mat4 &ctm : m_groundCtms) {
+        glUniformMatrix4fv(loc("model"), 1, GL_FALSE, &ctm[0][0]);
+        glDrawArrays(GL_TRIANGLES, 0, m_stoneMeshVertexCount[1]);
+    }
+
+    glUniform3f(loc("baseTint"), 1.f, 1.f, 1.f);
+}
+
+/**
+ * @brief Draws every stone with one instanced draw call per (texture, shape),
+ * at most 10. Called from drawGraves() while the grave shader is bound and its
+ * lights are set.
+ */
+void Realtime::drawStones(const std::function<GLint(const std::string &)> &loc) {
+    if (!settings.stonesEnabled) return;
+
+    glUniform1i(loc("useInstancing"), 1);
+    glUniform1i(loc("useObjUV"), 0);           // box-projected UVs from getStoneUV()
+    glUniform1f(loc("bumpStrength"), settings.stoneBumpStrength);
+    glUniform1f(loc("uvTilesPerUnit"), 2.5f);  // enough texture detail on small rocks
+
+    glUniform3f(loc("cAmbient"),  0.3f, 0.3f, 0.3f);
+    glUniform3f(loc("cDiffuse"),  0.35f, 0.35f, 0.35f);
+    glUniform3f(loc("cSpecular"), 0.04f, 0.04f, 0.04f);
+    glUniform1f(loc("shininess"), 12.f);
+
+    for (int t = 0; t < kRockTextureCount; ++t) {
+        if (m_stoneBatches[t][0].instanceCount + m_stoneBatches[t][1].instanceCount == 0) continue;
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, m_rockColorTextures[t]);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, m_rockHeightTextures[t]);
+
+        for (int s = 0; s < kStoneShapeCount; ++s) {
+            const StoneBatch &batch = m_stoneBatches[t][s];
+            if (batch.instanceCount == 0) continue;
+            glBindVertexArray(batch.vao);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, m_stoneMeshVertexCount[s], batch.instanceCount);
+        }
+    }
+
+    glUniform1i(loc("useInstancing"), 0);
 }
 
 glm::mat4 Realtime::graveModelMatrix(int i) const {
@@ -372,6 +816,9 @@ void Realtime::initializeScene() {
 
     //l-system CODE:
     addTrees();
+
+    // the "Path" cube marks where stones go; it isn't drawn
+    extractPathMarker();
 
     //call helper function to get the vertex data
     std::vector<GLfloat> vertexData = updateVertexData();
@@ -767,6 +1214,13 @@ void Realtime::paintGL() {
                 glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount);
             }
 
+            // 3. textured ground: still occludes rays below the horizon
+            glBindVertexArray(m_groundVao);
+            for (const glm::mat4 &ctm : m_groundCtms) {
+                glUniformMatrix4fv(modelLoc, 1, GL_FALSE, &ctm[0][0]);
+                glDrawArrays(GL_TRIANGLES, 0, m_stoneMeshVertexCount[1]);
+            }
+
             glBindVertexArray(0);
         };
 
@@ -775,8 +1229,6 @@ void Realtime::paintGL() {
     }
 
     glm::mat4 proj = m_sceneCamera.getPerspectiveMatrix(settings.nearPlane, settings.farPlane, fboWidth, fboHeight);
-    this->m_dof.paint(proj, this->m_quad, this->m_finFB.colorTex(), this->m_sceneFB.depthTex(),
-                      boundFBO, fboWidth, fboHeight);
 
     // DOF now writes into an offscreen buffer instead of the screen
     m_dof.paint(proj, m_quad, m_finFB.colorTex(), m_sceneFB.depthTex(),
@@ -883,7 +1335,9 @@ void Realtime::drawRain() {
 }
 
 void Realtime::drawGraves() {
-    if (m_graves.empty()) return;
+    if (m_graves.empty() && totalStoneCount() == 0 && m_groundCtms.empty()) {
+        return;
+    }
 
     int w = size().width()  * m_devicePixelRatio;
     int h = size().height() * m_devicePixelRatio;
@@ -924,7 +1378,9 @@ void Realtime::drawGraves() {
 
     glUniform1i(loc("stoneTexture"), 0);
     glUniform1i(loc("stoneHeightTexture"), 1);
-    glUniform1f(loc("bumpStrength"), m_bumpStrength);
+    glUniform1f(loc("bumpStrength"), settings.graveBumpDepth);
+    glUniform3f(loc("baseTint"), 1.f, 1.f, 1.f);
+    glUniform1f(loc("uvTilesPerUnit"), 0.f);
     glUniform1i(loc("useObjUV"), 1);
     glUniform1i(loc("useStoneTexture"), 1);
     glUniform1i(loc("useBumpMapping"), settings.bumpEnabled ? 1 : 0);
@@ -952,6 +1408,10 @@ void Realtime::drawGraves() {
         glBindVertexArray(mesh.vao);
         glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount);
     }
+
+    // textured ground, then path stones (same shader and lights)
+    drawGround(loc);
+    drawStones(loc);
 
     // leave texture state clean for the rain pass
     glActiveTexture(GL_TEXTURE1);
@@ -1019,6 +1479,11 @@ void Realtime::sceneChanged() {
             {0.90f, 0.62f, -5.5f},
             {-0.35f, 0.66f, -8.8f},
             {0.25f, 0.62f, -12.2f}});
+
+        // scatter the path stones around the spline that was just set
+        makeCurrent();
+        generateStones();
+        doneCurrent();
     }
 
     update(); // asks for a PaintGL() call to occur
@@ -1119,6 +1584,17 @@ void Realtime::settingsChanged() {
     m_colorGradingEffect.setPreset(static_cast<ColorGradePreset>(settings.colorGradePreset));
 
     updatePostProcessFromSettings();
+
+    // rebuild the rounded-stone mesh if "Stone Roundness" moved
+    if (m_stoneMeshVbo[0] != 0 &&
+        std::clamp(int(std::round(settings.stoneRoundness)), 3, 60) != m_stoneRoundnessBuilt) {
+        buildRoundedStoneMesh();
+    }
+
+    // re-lay the path stones if a layout slider moved
+    if (m_hasPathMarker && m_sceneWidth > 0 && stoneLayoutParams() != m_prevStoneParams) {
+        generateStones();
+    }
 
     doneCurrent();
 

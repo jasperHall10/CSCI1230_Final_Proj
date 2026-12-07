@@ -8,6 +8,8 @@
 #include <glm/glm.hpp>
 
 #include <unordered_map>
+#include <functional>
+#include <string>
 #include <QElapsedTimer>
 #include <QOpenGLWidget>
 #include <QTime>
@@ -187,10 +189,44 @@ private:
     GLuint m_bigStoneTexture = 0, m_bigStoneHeightTexture = 0;
     ShapeMesh m_graveMeshes[3];            // Grave1, Grave2, Grave3
     std::vector<GraveInstance> m_graves;   // gravestone shapes pulled out of the scene
-    float m_bumpStrength = 15.0f;
 
     GLuint loadTexture(const QString &path);
     void   uploadGraveMesh(ShapeMesh &mesh, const std::vector<float> &vertices);
     glm::mat4 graveModelMatrix(int i) const;
     void   drawGraves();
+
+    // path stones: rocks drawn with instancing, one draw call per (texture, shape).
+    // The scene's "Path" cube (shininess 778) is a marker for where the path runs;
+    // it isn't drawn itself.
+    static constexpr int kRockTextureCount = 2;   // rock030 (brown-gray), rock034 (light mossy)
+    static constexpr int kStoneShapeCount  = 2;   // 0 = rounded (sphere), 1 = cut (cube)
+    struct StoneBatch {
+        GLuint vao = 0, instanceVbo = 0;
+        int instanceCount = 0;
+    };
+    StoneBatch m_stoneBatches[kRockTextureCount][kStoneShapeCount];
+    GLuint m_stoneMeshVbo[kStoneShapeCount] = {0, 0};
+    int    m_stoneMeshVertexCount[kStoneShapeCount] = {0, 0};
+    GLuint m_rockColorTextures[kRockTextureCount] = {};
+    GLuint m_rockHeightTextures[kRockTextureCount] = {};
+    int totalStoneCount() const;
+    int m_stoneRoundnessBuilt = -1;            // sphere detail the rounded mesh was built with
+    void buildRoundedStoneMesh();
+
+    // textured ground: the scene's ground cube (shininess 779) is drawn with the
+    // grave shader so it gets the soil texture and bump mapping
+    static constexpr float kGroundMarkerShininess = 779.f;
+    std::vector<glm::mat4> m_groundCtms;
+    GLuint m_groundVao = 0;                    // cube mesh, no instancing
+    GLuint m_groundColorTexture = 0, m_groundHeightTexture = 0;
+    void drawGround(const std::function<GLint(const std::string &)> &loc);
+    bool       m_hasPathMarker = false;
+    glm::mat4  m_pathMarkerCtm = glm::mat4(1.f);
+    std::vector<float> m_prevStoneParams;      // layout settings at the last generateStones()
+    std::vector<float> stoneLayoutParams() const;
+    static constexpr float kPathMarkerShininess = 778.f;
+    void initStoneMeshes();
+    void extractPathMarker();
+    void generateStones();
+    void drawStones(const std::function<GLint(const std::string &)> &loc);
 };

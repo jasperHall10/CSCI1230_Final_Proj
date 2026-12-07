@@ -5,7 +5,13 @@ in vec3 worldNormal;
 in vec3 localPosition;
 in vec3 localNormal;
 
-uniform mat4 model; // how obj was scaled rotated or translated in scene
+// how big the object is along its own axes (from its model matrix, see grave.vert)
+in vec3 objectScale;
+// per-stone color variation for instanced path stones, 1 otherwise
+in vec3 tint;
+uniform float uvTilesPerUnit;
+// per-stone shift into the texture (0 for non-instanced objects)
+in vec2 uvOffset;
 
 out vec4 fragColor;
 
@@ -48,23 +54,27 @@ uniform Light lights[MAX_LIGHTS];
 
 // bump mapping for proj6
 
-// samples neighboring pixels in grayscale height map, calculates height differences,
-// uses those diff to get slope of "new" surface, calculates tangent and bitangents to tell us which directions correspond to U and V on the "real" surface
+// Tilts the normal by the slope of the height map.
+// bumpStrength is the bump DEPTH in world units: how far the darkest part of the
+// height map sits below the brightest. The slope is measured across this pixel's
+// footprint on the texture (not one texel), so it stays visible at a distance
+// where the GPU samples blurred mip levels.
 vec3 calculateBumpedNormal(vec3 normal, vec3 position, vec2 uv) {
-    // get size of one pixel in the height map
+    // step size: one texel up close, the pixel's footprint further away
     vec2 texel = 1.0 / vec2(textureSize(stoneHeightTexture, 0));
+    vec2 sampleStep = max(fwidth(uv), texel);
 
     // sample heights around the current pixel
-    float hLeft  = texture(stoneHeightTexture, uv - vec2(texel.x, 0.0)).r;
-    float hRight = texture(stoneHeightTexture, uv + vec2(texel.x, 0.0)).r;
-    float hDown  = texture(stoneHeightTexture, uv - vec2(0.0, texel.y)).r;
-    float hUp    = texture(stoneHeightTexture, uv + vec2(0.0, texel.y)).r;
+    float hLeft  = texture(stoneHeightTexture, uv - vec2(sampleStep.x, 0.0)).r;
+    float hRight = texture(stoneHeightTexture, uv + vec2(sampleStep.x, 0.0)).r;
+    float hDown  = texture(stoneHeightTexture, uv - vec2(0.0, sampleStep.y)).r;
+    float hUp    = texture(stoneHeightTexture, uv + vec2(0.0, sampleStep.y)).r;
 
-    // calculate height differences
-    float dU = (hRight - hLeft) * 0.5;
-    float dV = (hUp - hDown) * 0.5;
+    // slope of the height map per unit of UV
+    float dU = (hRight - hLeft) / (2.0 * sampleStep.x);
+    float dV = (hUp - hDown) / (2.0 * sampleStep.y);
 
-    // find the directions of the texture's U and V axes
+    // find the directions of the texture's U and V axes on the surface
     vec3 dpdx = dFdx(position);
     vec3 dpdy = dFdy(position);
     vec2 duvdx = dFdx(uv);
@@ -76,29 +86,34 @@ vec3 calculateBumpedNormal(vec3 normal, vec3 position, vec2 uv) {
         return normal;
     }
 
+    // world-space distance covered by one unit of U and of V
     vec3 tangent = (dpdx * duvdy.y - dpdy * duvdx.y) / det;
     vec3 bitangent = (dpdy * duvdx.x - dpdx * duvdy.x) / det;
 
     // keep tangent perp to normal
     vec3 T = tangent - normal * dot(normal, tangent);
+    vec3 Bv = bitangent - normal * dot(normal, bitangent);
+    float lenT = length(T);
+    float lenB = length(Bv);
 
-    if (length(T) < 0.000001) {
+    if (lenT < 0.000001 || lenB < 0.000001) {
         return normal;
     }
 
-    T = normalize(T);
-
+    T /= lenT;
     float handedness = dot(cross(normal, T), bitangent) < 0.0 ? -1.0 : 1.0;
     vec3 B = handedness * normalize(cross(normal, T));
 
-    // tilt the normal based on the height differences, normalize result to use it in existing light eqs
-    return normalize(normal  - bumpStrength * dU * T - bumpStrength * dV * B);
+    // height-map slope per UV -> height per world unit, times the bump depth
+    float slopeU = bumpStrength * dU / lenT;
+    float slopeV = bumpStrength * dV / lenB;
+
+    // tilt the normal against the slope, normalize result to use it in existing light eqs
+    return normalize(normal - slopeU * T - slopeV * B);
 }
 
 // also proj6
 vec2 getStoneUV() {
-    // get the cube's actual dimensions from its model matrix
-    vec3 objectScale = vec3(length(model[0].xyz), length(model[1].xyz), length(model[2].xyz));
 
     // determine which cube face we r on
     vec3 N = abs(normalize(localNormal));
@@ -123,9 +138,10 @@ vec2 getStoneUV() {
     }
 
     // repeat the texture based on the face's actual size, u can modify as necessary
-    float tilesPerUnit = 0.25;
+    // set per draw (small rocks need more texture per unit than big faces); 0.25 if unset
+    float tilesPerUnit = uvTilesPerUnit > 0.0 ? uvTilesPerUnit : 0.25;
 
-    return (uv + 0.5) * faceSize * tilesPerUnit;
+    return (uv + 0.5) * faceSize * tilesPerUnit + uvOffset;
 }
 
 void main() {
@@ -148,6 +164,7 @@ void main() {
        if (useStoneTexture) {
            surfaceColor = texture(stoneTexture, stoneUV).rgb;
        }
+       surfaceColor *= tint;
 
        vec3 finalColor = ka * (useStoneTexture ? surfaceColor : cAmbient);
 

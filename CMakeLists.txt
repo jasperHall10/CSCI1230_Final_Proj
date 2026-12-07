@@ -123,6 +123,12 @@ qt6_add_resources(${PROJECT_NAME} "Resources"
             resources/textures/stone_big_height.png
             resources/textures/stone_color.png
             resources/textures/stone_height.png
+            resources/textures/rock030_color.png
+            resources/textures/rock030_height.png
+            resources/textures/rock034_color.png
+            resources/textures/rock034_height.png
+            resources/textures/ground048_color.png
+            resources/textures/ground048_height.png
 
             resources/shaders/grave.frag
             resources/shaders/grave.vert

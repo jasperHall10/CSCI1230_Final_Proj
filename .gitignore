@@ -173,3 +173,6 @@ build
 
 
 .idea
+
+# raw texture downloads (only the resized PNGs are used)
+resources/textures/*.zip

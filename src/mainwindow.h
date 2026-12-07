@@ -8,6 +8,8 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <memory>
+#include <vector>
 #include "realtime.h"
 #include "utils/aspectratiowidget/aspectratiowidget.hpp"
 
@@ -39,6 +41,20 @@ private:
 
     void addFloatSlider(QBoxLayout *layout, const QString &name, float *target,
                         float min, float max, float step, int decimals);
+
+    // every addFloatSlider, so "Save as Defaults" / "Restore Built-in" can reach them
+    struct FloatSliderEntry {
+        QString key;                          // label without the colon, used as the save key
+        float *target;
+        float builtInDefault;                 // value from settings.h
+        std::shared_ptr<float> resetValue;    // what this slider's Reset button goes back to
+        QDoubleSpinBox *spin;
+        QPushButton *reset;
+        int decimals;
+    };
+    std::vector<FloatSliderEntry> m_floatSliders;
+    void saveSliderDefaults();
+    void restoreBuiltInDefaults();
 
     //fog:
     void connectFog();
