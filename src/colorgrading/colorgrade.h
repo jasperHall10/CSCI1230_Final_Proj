@@ -11,6 +11,11 @@ enum class ColorGradePreset {
 
 // The settings that make up one color grade
 struct ColorGrade {
+    // brightens everything before grading (1 is unchanged, higher is brighter)
+    float exposure = 1.f;
+    // the gray that contrast pushes away from; night scenes are mostly dark,
+    // so a low pivot keeps contrast from crushing them to black
+    float contrastPivot = 0.5f;
     // multiplies each channel (cooler = less red, more blue)
     glm::vec3 whiteBalance = glm::vec3(1.f);
     // 0 is no saturation, 1 is full
