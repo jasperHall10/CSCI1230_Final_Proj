@@ -176,4 +176,21 @@ private:
 
     // reads the sidebar controls
     void updatePostProcessFromSettings();
+
+    //bump mapping:
+    struct ShapeMesh { GLuint vao = 0, vbo = 0; int vertexCount = 0; };
+    struct GraveInstance { glm::mat4 ctm; SceneMaterial material; };
+
+    // private:
+    GLuint m_graveProgram = 0;
+    GLuint m_stoneTexture = 0, m_stoneHeightTexture = 0;
+    GLuint m_bigStoneTexture = 0, m_bigStoneHeightTexture = 0;
+    ShapeMesh m_graveMeshes[3];            // Grave1, Grave2, Grave3
+    std::vector<GraveInstance> m_graves;   // gravestone shapes pulled out of the scene
+    float m_bumpStrength = 15.0f;
+
+    GLuint loadTexture(const QString &path);
+    void   uploadGraveMesh(ShapeMesh &mesh, const std::vector<float> &vertices);
+    glm::mat4 graveModelMatrix(int i) const;
+    void   drawGraves();
 };

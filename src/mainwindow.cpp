@@ -300,6 +300,22 @@ void MainWindow::initialize() {
     vLayout->addWidget(ec2);
     vLayout->addWidget(ec3);
 
+
+    //bump mapping:
+    QLabel *bump_label = new QLabel();
+    bump_label->setText("Bump Mapping");
+    bump_label->setFont(font);
+    vLayout->addWidget(bump_label);
+
+    QCheckBox *bumpToggle = new QCheckBox("Bump mapping");
+    bumpToggle->setChecked(settings.bumpEnabled);
+    vLayout->addWidget(bumpToggle);
+
+    connect(bumpToggle, &QCheckBox::toggled, this, [this](bool on) {
+        settings.bumpEnabled = on;
+        realtime->settingsChanged();
+    });
+
     // moonColorRow->addWidget(new QLabel("Moon Color:"));
     // moonColorButton = new QPushButton();
     // moonColorButton->setFixedSize(48, 22);

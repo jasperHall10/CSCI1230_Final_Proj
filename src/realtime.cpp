@@ -20,6 +20,8 @@
 #include "shapes/cylinder.h"
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "objloader.h"
+
 // ================== Rendering the Scene!
 
 Realtime::Realtime(QWidget *parent)
@@ -66,6 +68,36 @@ void Realtime::finish() {
     m_postProcessPipeline.cleanup();
 
     m_postInFB.destroy();
+
+    // Delete grave shader program
+    if (m_graveProgram != 0) {
+        glDeleteProgram(m_graveProgram);
+        m_graveProgram = 0;
+    }
+
+    // Delete grave textures
+    GLuint graveTextures[4] = {
+        m_stoneTexture,
+        m_stoneHeightTexture,
+        m_bigStoneTexture,
+        m_bigStoneHeightTexture
+    };
+    glDeleteTextures(4, graveTextures);
+    m_stoneTexture = m_stoneHeightTexture = 0;
+    m_bigStoneTexture = m_bigStoneHeightTexture = 0;
+
+    // Delete grave mesh VAOs and VBOs
+    for (int i = 0; i < 3; ++i) {
+        if (m_graveMeshes[i].vbo != 0) {
+            glDeleteBuffers(1, &m_graveMeshes[i].vbo);
+            m_graveMeshes[i].vbo = 0;
+        }
+        if (m_graveMeshes[i].vao != 0) {
+            glDeleteVertexArrays(1, &m_graveMeshes[i].vao);
+            m_graveMeshes[i].vao = 0;
+        }
+        m_graveMeshes[i].vertexCount = 0;
+    }
 
     this->doneCurrent();
 }
@@ -139,6 +171,21 @@ void Realtime::initializeGL() {
     //call initialize rain function
     initializeRain();
 
+    //bump mapping/gravestones:
+    m_graveProgram = ShaderLoader::createShaderProgram(":/resources/shaders/grave.vert",
+                                                       ":/resources/shaders/grave.frag");
+
+    m_stoneTexture          = loadTexture(":/resources/textures/stone_color.png");
+    m_stoneHeightTexture    = loadTexture(":/resources/textures/stone_height.png");
+    m_bigStoneTexture       = loadTexture(":/resources/textures/stone_big_color.png");
+    m_bigStoneHeightTexture = loadTexture(":/resources/textures/stone_big_height.png");
+
+    const char *graveNames[3] = {"Grave1", "Grave2", "Grave3"};
+    for (int i = 0; i < 3; ++i) {
+        uploadGraveMesh(m_graveMeshes[i],
+                        ObjLoader::loadObject(":/resources/models/Gravestone.obj", graveNames[i]));
+    }
+
     //call glInit functions for dof and crepuscular
     int fboWidth  = size().width()  * m_devicePixelRatio;
     int fboHeight = size().height() * m_devicePixelRatio;
@@ -164,6 +211,61 @@ void Realtime::initializeGL() {
     m_postProcessPipeline.addEffect(&m_invertEffect);
     m_postProcessPipeline.addEffect(&m_colorGradingEffect);
     m_postProcessPipeline.addEffect(&m_depthViewEffect);
+}
+
+//gravestone/bump mapping code:
+GLuint Realtime::loadTexture(const QString &path) {
+    QImage image(path);
+    if (image.isNull()) {
+        std::cerr << "Failed to load texture: " << path.toStdString() << std::endl;
+        return 0;
+    }
+    image = image.convertToFormat(QImage::Format_RGBA8888);
+
+    GLuint tex;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width(), image.height(), 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, image.constBits());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return tex;
+}
+
+void Realtime::uploadGraveMesh(ShapeMesh &mesh, const std::vector<float> &v) {
+    if (v.empty()) return;
+    mesh.vertexCount = v.size() / 8;                  // position(3) + normal(3) + uv(2)
+
+    glGenVertexArrays(1, &mesh.vao);
+    glBindVertexArray(mesh.vao);
+    glGenBuffers(1, &mesh.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
+    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_STATIC_DRAW);
+
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
+
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+glm::mat4 Realtime::graveModelMatrix(int i) const {
+    static const glm::vec3 scales[3] = {
+        glm::vec3(1.55f, 1.0f, 6.80f),    // Grave1
+        glm::vec3(1.70f, 1.0f, 9.90f),    // Grave2
+        glm::vec3(2.50f, 1.0f, 3.20f)     // Grave3
+    };
+    glm::mat4 m = m_graves[i].ctm;
+    m = glm::translate(m, glm::vec3(0.f, -0.12f, 0.f));   // sink slightly into the ground
+    return glm::scale(m, scales[i % 3]);
 }
 
 //rain code:
@@ -479,6 +581,10 @@ void Realtime::addTrees() {
  * @return
  */
 std::vector<float> Realtime::updateVertexData(){
+    //gravestones:
+    m_graves.clear();
+    bool gravesLoaded = m_graveMeshes[0].vertexCount > 0;
+
     //clear any old vertex data
     m_vertexData.clear();
     m_tessellatedShapes.clear();
@@ -494,6 +600,12 @@ std::vector<float> Realtime::updateVertexData(){
 
     //loop through all shapes
     for (const auto& shape : shapes) {
+        // gravestones are drawn by drawGraves(), not by the shared buffer
+        if (gravesLoaded && shape.primitive.material.bumpMap.isUsed) {
+            m_graves.push_back({shape.ctm, shape.primitive.material});
+            continue;
+        }
+
         //get shape's vertices and normals (vertex data)
         std::vector<float> shapeVertexData = shape.tessellatedShape->getVertexData(tessellationParam1, tessellationParam2);
 
@@ -606,6 +718,9 @@ void Realtime::paintGL() {
         glDrawArrays(GL_TRIANGLES, shape.vertexOffset, shape.vertexCount);
     }
 
+    //call draw graves function
+    drawGraves();
+
     //call draw rain function
     drawRain();
 
@@ -616,6 +731,7 @@ void Realtime::paintGL() {
     glUseProgram(0);
 
     //call paint() methods on dof and crepuscular objects
+    // call paint() methods on dof and crepuscular objects
     if (m_sceneWidth > 0) {
         // the moon is the scene's first directional light
         glm::vec3 moonDir(0.f, -1.f, 0.f), moonColor(1.f);
@@ -633,11 +749,24 @@ void Realtime::paintGL() {
 
         auto drawSilhouettes = [this](GLuint prog) {
             GLint modelLoc = glGetUniformLocation(prog, "shapeModelMatrix");
+
+            // 1. Draw standard tessellated shapes
             glBindVertexArray(m_vao);
             for (const auto &s : m_tessellatedShapes) {
                 glUniformMatrix4fv(modelLoc, 1, GL_FALSE, &s.modelMatrix[0][0]);
                 glDrawArrays(GL_TRIANGLES, s.vertexOffset, s.vertexCount);
             }
+
+            // 2. Draw graves so they also occlude god rays
+            for (int i = 0; i < (int)m_graves.size(); ++i) {
+                const ShapeMesh &mesh = m_graveMeshes[i % 3];
+                if (mesh.vertexCount == 0) continue;
+                glm::mat4 model = graveModelMatrix(i);
+                glUniformMatrix4fv(modelLoc, 1, GL_FALSE, &model[0][0]);
+                glBindVertexArray(mesh.vao);
+                glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount);
+            }
+
             glBindVertexArray(0);
         };
 
@@ -751,6 +880,86 @@ void Realtime::drawRain() {
         glDisable(GL_BLEND);
         glBindTexture(GL_TEXTURE_2D, 0);
     }
+}
+
+void Realtime::drawGraves() {
+    if (m_graves.empty()) return;
+
+    int w = size().width()  * m_devicePixelRatio;
+    int h = size().height() * m_devicePixelRatio;
+
+    glUseProgram(m_graveProgram);
+    auto loc = [&](const std::string &n) { return glGetUniformLocation(m_graveProgram, n.c_str()); };
+
+    // camera: from YOUR camera class
+    glm::mat4 view = m_sceneCamera.getViewMatrix();
+    glm::mat4 proj = m_sceneCamera.getPerspectiveMatrix(settings.nearPlane, settings.farPlane, w, h);
+    glm::vec3 camPos = m_sceneCamera.getCameraPos();
+    glUniformMatrix4fv(loc("view"), 1, GL_FALSE, &view[0][0]);
+    glUniformMatrix4fv(loc("projection"), 1, GL_FALSE, &proj[0][0]);
+    glUniform3fv(loc("cameraPos"), 1, &camPos[0]);
+
+    // global lighting coefficients (his shader calls them ka/kd/ks)
+    glUniform1f(loc("ka"), m_metaData.globalData.ka);
+    glUniform1f(loc("kd"), m_metaData.globalData.kd);
+    glUniform1f(loc("ks"), m_metaData.globalData.ks);
+
+    // lights, same layout as your Phong shader
+    int numLights = std::min((int)m_metaData.lights.size(), 8);
+    glUniform1i(loc("numLights"), numLights);
+    for (int i = 0; i < numLights; ++i) {
+        const SceneLightData &l = m_metaData.lights[i];
+        std::string p = "lights[" + std::to_string(i) + "].";
+        int type = (l.type == LightType::LIGHT_DIRECTIONAL) ? 1 :
+                       (l.type == LightType::LIGHT_SPOT) ? 2 : 0;
+        glm::vec3 dir = glm::normalize(glm::vec3(l.dir));
+        glUniform1i(loc(p + "type"), type);
+        glUniform3f(loc(p + "color"), l.color[0], l.color[1], l.color[2]);
+        glUniform3f(loc(p + "pos"), l.pos[0], l.pos[1], l.pos[2]);
+        glUniform3f(loc(p + "dir"), dir.x, dir.y, dir.z);
+        glUniform3f(loc(p + "function"), l.function[0], l.function[1], l.function[2]);
+        glUniform1f(loc(p + "angle"), l.angle);
+        glUniform1f(loc(p + "penumbra"), l.penumbra);
+    }
+
+    glUniform1i(loc("stoneTexture"), 0);
+    glUniform1i(loc("stoneHeightTexture"), 1);
+    glUniform1f(loc("bumpStrength"), m_bumpStrength);
+    glUniform1i(loc("useObjUV"), 1);
+    glUniform1i(loc("useStoneTexture"), 1);
+    glUniform1i(loc("useBumpMapping"), settings.bumpEnabled ? 1 : 0);
+
+    for (int i = 0; i < (int)m_graves.size(); ++i) {
+        int variant = i % 3;
+        const ShapeMesh &mesh = m_graveMeshes[variant];
+        if (mesh.vertexCount == 0) continue;
+
+        bool big = (variant == 2);                       // only Grave3 uses the big textures
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, big ? m_bigStoneTexture : m_stoneTexture);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, big ? m_bigStoneHeightTexture : m_stoneHeightTexture);
+
+        glm::mat4 model = graveModelMatrix(i);
+        glUniformMatrix4fv(loc("model"), 1, GL_FALSE, &model[0][0]);
+
+        const SceneMaterial &m = m_graves[i].material;
+        glUniform3f(loc("cAmbient"),  m.cAmbient[0],  m.cAmbient[1],  m.cAmbient[2]);
+        glUniform3f(loc("cDiffuse"),  m.cDiffuse[0],  m.cDiffuse[1],  m.cDiffuse[2]);
+        glUniform3f(loc("cSpecular"), m.cSpecular[0], m.cSpecular[1], m.cSpecular[2]);
+        glUniform1f(loc("shininess"), m.shininess);
+
+        glBindVertexArray(mesh.vao);
+        glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount);
+    }
+
+    // leave texture state clean for the rain pass
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindVertexArray(0);
+    glUseProgram(0);
 }
 
 void Realtime::resizeGL(int w, int h) {

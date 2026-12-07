@@ -70,6 +70,7 @@ add_executable(${PROJECT_NAME}
     src/postprocess/postprocesseffect.h
     src/postprocess/postprocesspipeline.cpp
     src/postprocess/postprocesspipeline.h
+    src/objloader.h
 )
 
 # GLM: this creates its library and allows you to `#include "glm/..."`
@@ -116,7 +117,15 @@ qt6_add_resources(${PROJECT_NAME} "Resources"
             resources/shaders/postprocess/invert.frag
             resources/shaders/postprocess/screen.vert
 
+            resources/models/Gravestone.obj
 
+            resources/textures/stone_big_color.png
+            resources/textures/stone_big_height.png
+            resources/textures/stone_color.png
+            resources/textures/stone_height.png
+
+            resources/shaders/grave.frag
+            resources/shaders/grave.vert
 )
 
 # GLEW: this provides support for Windows (including 64-bit)
