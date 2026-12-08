@@ -226,6 +226,12 @@ private:
     static constexpr float kPathMarkerShininess = 778.f;
     void initStoneMeshes();
     void extractPathMarker();
+    void scatterPathLeaves();
+    // fallen leaves on the path
+    static constexpr float    kPathLeafDensity = 3.f;    // leaves per square unit of path
+    static constexpr float    kPathLeafSizeMin = 0.16f;  // leaf length, world units
+    static constexpr float    kPathLeafSizeMax = 0.30f;
+    static constexpr unsigned kPathLeafSeed    = 4242;
     void generateStones();
     void drawStones(const std::function<GLint(const std::string &)> &loc);
 

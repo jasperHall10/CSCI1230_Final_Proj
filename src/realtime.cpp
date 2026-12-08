@@ -431,6 +431,69 @@ void Realtime::extractPathMarker() {
 }
 
 /**
+ * @brief Scatters fallen leaves along the "Path" marker. Each leaf is built like
+ * a tree leaf (two flattened cones with the leaf material and texture), but
+ * laid flat on the ground with a random spin and a slight tilt. Leaves are
+ * densest along the middle of the path and thin out past its edges. Fixed
+ * seed, so the layout is the same every run.
+ */
+void Realtime::scatterPathLeaves() {
+    if (!m_hasPathMarker) return;
+
+    std::mt19937 rng(kPathLeafSeed);
+    std::uniform_real_distribution<float> uni(0.f, 1.f);
+    std::normal_distribution<float> gauss(0.f, 1.f);
+
+    // path frame from the marker: long horizontal side = along, short = across
+    glm::vec3 center = glm::vec3(m_pathMarkerCtm[3]);
+    glm::vec3 sideX  = glm::vec3(m_pathMarkerCtm[0]);
+    glm::vec3 sideZ  = glm::vec3(m_pathMarkerCtm[2]);
+    bool zLonger = glm::length(sideZ) >= glm::length(sideX);
+    glm::vec3 axis = zLonger ? sideZ : sideX;
+    glm::vec3 side = zLonger ? sideX : sideZ;
+    float halfLength = 0.5f * glm::length(axis);
+    float halfWidth  = 0.5f * glm::length(side);
+    axis = glm::normalize(glm::vec3(axis.x, 0.f, axis.z));
+    side = glm::normalize(glm::vec3(side.x, 0.f, side.z));
+    float groundY = center.y - 0.5f * glm::length(glm::vec3(m_pathMarkerCtm[1]));
+
+    int count = int(kPathLeafDensity * 2.f * halfLength * 2.f * halfWidth);
+    for (int i = 0; i < count; ++i) {
+        float s = (2.f * uni(rng) - 1.f) * halfLength;
+        // normal spread across the path, so a few drift past the edges
+        float t = gauss(rng) * 0.55f * halfWidth;
+
+        float L   = kPathLeafSizeMin + (kPathLeafSizeMax - kPathLeafSizeMin) * uni(rng);
+        float w   = 0.45f * L;     // same proportions as lsystem::leafMatrices
+        float th  = 0.04f * L;
+        float yaw = uni(rng) * 6.2831853f;
+        float tiltAngle = gauss(rng) * 0.12f;                 // not perfectly flat
+        float tiltDir   = uni(rng) * 6.2831853f;
+        glm::vec3 tiltAxis(std::cos(tiltDir), 0.f, std::sin(tiltDir));
+
+        // lift just above the ground (plus room for the tilt) to avoid z-fighting
+        glm::vec3 pos = center + axis * s + side * t;
+        pos.y = groundY + 0.5f * th + 0.5f * L * std::fabs(std::sin(tiltAngle)) + 0.004f;
+
+        // leaf length runs along local y, thickness along local z: rotating
+        // -90 degrees about x lays it flat with its face pointing up
+        glm::mat4 frame = glm::translate(glm::mat4(1.f), pos) *
+                          glm::rotate(glm::mat4(1.f), tiltAngle, tiltAxis) *
+                          glm::rotate(glm::mat4(1.f), yaw, glm::vec3(0, 1, 0)) *
+                          glm::rotate(glm::mat4(1.f), -0.5f * glm::pi<float>(), glm::vec3(1, 0, 0));
+
+        glm::mat4 upHalf = frame * glm::translate(glm::mat4(1.f), glm::vec3(0, 0.25f * L, 0)) *
+                           glm::scale(glm::mat4(1.f), glm::vec3(w, 0.5f * L, th));
+        glm::mat4 downHalf = frame * glm::translate(glm::mat4(1.f), glm::vec3(0, -0.25f * L, 0)) *
+                             glm::rotate(glm::mat4(1.f), glm::pi<float>(), glm::vec3(1, 0, 0)) *
+                             glm::scale(glm::mat4(1.f), glm::vec3(w, 0.5f * L, th));
+
+        addShape(PrimitiveType::PRIMITIVE_CONE, upHalf,   m_leafMaterial);
+        addShape(PrimitiveType::PRIMITIVE_CONE, downHalf, m_leafMaterial);
+    }
+}
+
+/**
  * @brief Lays rocks out as a deliberate stone path. It walks along a center line
  * (the camera's spline, plus the rest of the path past both ends) and drops a
  * "row" of 2-3 large, flat stones across the path at regular steps, with a few
@@ -828,6 +891,9 @@ void Realtime::initializeScene() {
 
     // the "Path" cube marks where stones go; it isn't drawn
     extractPathMarker();
+
+    // fallen leaves scattered along the path (same cone leaves as the trees)
+    scatterPathLeaves();
 
     //call helper function to get the vertex data
     std::vector<GLfloat> vertexData = updateVertexData();
