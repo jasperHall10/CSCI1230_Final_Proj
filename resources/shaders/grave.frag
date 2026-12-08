@@ -37,6 +37,11 @@ uniform float ks;
 
 uniform vec3 cameraPos;
 
+//lightning: 0..1 flash brightness, set every frame by Realtime::paintGL
+uniform float lightningFlash;
+const vec3 kFlashDir   = normalize(vec3(0.3, -1.0, 0.2));  // light travels down from the sky
+const vec3 kFlashColor = vec3(0.75, 0.82, 1.0);            // cold blue-white
+
 #define MAX_LIGHTS 8
 
 struct Light {
@@ -235,6 +240,12 @@ void main() {
 
             // add this light's contribution
             finalColor += attenuation * intensity * (diffuse + specular);
+        }
+
+        // lightning: an even sky wash plus a directional part so shapes keep their form
+        if (lightningFlash > 0.0) {
+            float nDotF = max(dot(N, -kFlashDir), 0.0);
+            finalColor += lightningFlash * kFlashColor * surfaceColor * (0.35 + 0.65 * nDotF);
         }
 
         fragColor = vec4(clamp(finalColor, 0.0, 1.0), 1.0);

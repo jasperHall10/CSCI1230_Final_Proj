@@ -119,6 +119,20 @@ private:
     //time for updating position
     float m_totalTime = 0.f;
 
+    // lightning (only while rain is on): random strikes, each a few quick flickers
+    void updateLightning(float deltaTime);
+    static float lightningEnvelope(float t, const glm::vec3 &starts, const glm::vec3 &peaks);
+    float m_nextStrikeIn = 4.f;    // seconds until the next strike
+    float m_strikeTime   = -1.f;   // seconds since the current strike began (-1 = none)
+    float m_flash        = 0.f;    // 0..1 flash brightness sent to the shaders
+    glm::vec3 m_strikeStarts{0.f}; // when each of the 3 flickers begins (seconds)
+    glm::vec3 m_strikePeaks{0.f};  // how bright each flicker is
+    std::mt19937 m_lightningRng{9001};
+    static constexpr float kStrikeGapMin   = 6.f;    // seconds between strikes
+    static constexpr float kStrikeGapMax   = 20.f;
+    static constexpr float kFlashFade      = 18.f;   // how fast each flicker fades (1/s)
+    static constexpr float kFlashSkyGlow   = 0.12f;  // extra sky brightness at full flash
+
     int   m_maxDrops    = 30000;
     int   m_activeDrops = 8000;
 

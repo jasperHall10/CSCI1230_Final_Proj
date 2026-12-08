@@ -151,7 +151,7 @@ void Crepuscular::paintOcclusion(const glm::mat4 &view, const glm::mat4 &proj,
     glUseProgram(this->m_glowShader);
     glUniform2f(glGetUniformLocation(this->m_glowShader, "moonUV"), moonUV.x, moonUV.y);
     glUniform1f(glGetUniformLocation(this->m_glowShader, "aspect"), aspect);
-    glUniform1f(glGetUniformLocation(this->m_glowShader, "skyGlow"), settings.skyGlow);
+    glUniform1f(glGetUniformLocation(this->m_glowShader, "skyGlow"), settings.skyGlow + flashGlow);
     glUniform1f(glGetUniformLocation(this->m_glowShader, "coreRadius"), settings.glowCoreRadius);
     glUniform1f(glGetUniformLocation(this->m_glowShader, "haloStrength"), settings.glowHaloStrength);
     glUniform1f(glGetUniformLocation(this->m_glowShader, "haloFalloff"), settings.glowHaloFalloff);

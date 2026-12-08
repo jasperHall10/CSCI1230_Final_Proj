@@ -1199,6 +1199,10 @@ void Realtime::paintGL() {
     //bind our shader program
     glUseProgram(m_programID);
 
+    // lightning changes every frame
+    glUniform1f(glGetUniformLocation(m_programID, "lightningFlash"), m_flash);
+    m_crepuscular.flashGlow = m_flash * kFlashSkyGlow;
+
     //getting uniform locations (these will not change)
     GLint modelMatrixID = glGetUniformLocation(m_programID, "shapeModelMatrix");
     GLint inverseTransposeModelMatrixID = glGetUniformLocation(m_programID, "inverseTransposeModelMatrix");
@@ -1480,6 +1484,8 @@ void Realtime::drawGraves() {
         glUniform1f(loc(p + "penumbra"), l.penumbra);
     }
 
+    glUniform1f(loc("lightningFlash"), m_flash);
+
     glUniform1i(loc("stoneTexture"), 0);
     glUniform1i(loc("stoneHeightTexture"), 1);
     glUniform1f(loc("bumpStrength"), settings.graveBumpDepth);
@@ -1719,6 +1725,57 @@ void Realtime::updatePostProcessFromSettings() {
 
 // ================== Camera Movement!
 
+// ================== Lightning
+
+/**
+ * @brief Brightness of one strike at time t after it starts: three flickers,
+ * each jumping straight to its peak and fading exponentially, summed and capped.
+ */
+float Realtime::lightningEnvelope(float t, const glm::vec3 &starts, const glm::vec3 &peaks) {
+    float f = 0.f;
+    for (int i = 0; i < 3; ++i) {
+        float dt = t - starts[i];
+        if (dt >= 0.f) {
+            f += peaks[i] * std::exp(-dt * kFlashFade);
+        }
+    }
+    return glm::min(f, 1.f);
+}
+
+/**
+ * @brief Counts down to the next strike while rain is on, then plays the
+ * strike's flicker. Each strike gets its own random flicker timing.
+ */
+void Realtime::updateLightning(float deltaTime) {
+    std::uniform_real_distribution<float> uni(0.f, 1.f);
+
+    if (settings.rainEnabled && m_strikeTime < 0.f) {
+        m_nextStrikeIn -= deltaTime;
+        if (m_nextStrikeIn <= 0.f) {
+            m_strikeTime = 0.f;
+            m_nextStrikeIn = kStrikeGapMin + (kStrikeGapMax - kStrikeGapMin) * uni(m_lightningRng);
+
+            // first flicker at once, the other two spread over the next ~0.4 s
+            float second = 0.07f + 0.10f * uni(m_lightningRng);
+            float third  = second + 0.12f + 0.20f * uni(m_lightningRng);
+            m_strikeStarts = glm::vec3(0.f, second, third);
+            m_strikePeaks  = glm::vec3(0.45f + 0.30f * uni(m_lightningRng),
+                                       0.75f + 0.25f * uni(m_lightningRng),
+                                       0.25f + 0.35f * uni(m_lightningRng));
+        }
+    }
+
+    if (m_strikeTime >= 0.f) {
+        m_strikeTime += deltaTime;
+        m_flash = lightningEnvelope(m_strikeTime, m_strikeStarts, m_strikePeaks);
+        // over once the last flicker has faded
+        if (m_strikeTime > m_strikeStarts.z + 0.5f) {
+            m_strikeTime = -1.f;
+            m_flash = 0.f;
+        }
+    }
+}
+
 void Realtime::keyPressEvent(QKeyEvent *event) {
     m_keyMap[Qt::Key(event->key())] = true;
 }
@@ -1831,6 +1888,8 @@ void Realtime::timerEvent(QTimerEvent *event) {
     //rain code:
     //updating the time variable
     m_totalTime = m_totalTime + deltaTime;
+
+    updateLightning(deltaTime);
 
     //get the current camera state
     glm::vec3 cameraPos = m_sceneCamera.getCameraPos();

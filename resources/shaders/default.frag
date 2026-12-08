@@ -58,6 +58,11 @@ uniform int numLights;
 //uniform for camera position
 uniform vec3 cameraPos;
 
+//lightning: 0..1 flash brightness, set every frame by Realtime::paintGL
+uniform float lightningFlash;
+const vec3 kFlashDir   = normalize(vec3(0.3, -1.0, 0.2));  // light travels down from the sky
+const vec3 kFlashColor = vec3(0.75, 0.82, 1.0);            // cold blue-white
+
 //tree texturing:
 vec2 computeCylindricalUV(vec3 p) {
     float u = atan(p.z, p.x) / (2.0 * 3.14159265) + 0.5;
@@ -202,6 +207,12 @@ void main() {
         outputIllumination = outputIllumination + vec3(fatt * lightColor[0] * globalSpecular * materialSpecularRed * specularExponential,
                                                        fatt * lightColor[1] * globalSpecular * materialSpecularGreen * specularExponential,
                                                        fatt * lightColor[2] * globalSpecular * materialSpecularBlue * specularExponential);
+    }
+
+    // lightning: an even sky wash plus a directional part so shapes keep their form
+    if (lightningFlash > 0.0) {
+        float nDotF = max(dot(surfaceNormal, -kFlashDir), 0.0);
+        outputIllumination += lightningFlash * kFlashColor * diffuseColor * (0.35 + 0.65 * nDotF);
     }
 
     fragColor = vec4(clamp(outputIllumination[0], 0.0, 1.0), clamp(outputIllumination[1], 0.0, 1.0), clamp(outputIllumination[2], 0.0, 1.0), 1.0);

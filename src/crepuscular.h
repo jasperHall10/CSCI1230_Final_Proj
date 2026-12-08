@@ -15,6 +15,9 @@
 class Crepuscular
 {
 public:
+    // extra sky brightness added on top of settings.skyGlow (lightning flashes)
+    float flashGlow = 0.f;
+
     void glInit();
     void resize(int w, int h);
     void destroyGL();
